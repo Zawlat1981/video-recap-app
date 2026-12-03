@@ -1,4 +1,4 @@
-const CACHE_NAME = "recapkit-shell-v1";
+const CACHE_NAME = "recapkit-shell-v3";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -7,17 +7,28 @@ const APP_SHELL = [
   "/ffmpeg/ffmpeg-core.js",
   "/ffmpeg/ffmpeg-core.wasm",
   "/ffmpeg/ffmpeg-worker.js",
+  "/ffmpeg/ffmpeg-core-esm.js",
+  "/ffmpeg/const.js",
+  "/ffmpeg/errors.js",
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(APP_SHELL);
+    const page = await cache.match("/");
+    const html = await page.text();
+    const assets = [...html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)]
+      .map((match) => match[1].replace(/&amp;/g, "&"));
+    await cache.addAll([...new Set(assets)]);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+      Promise.all(keys.filter((key) => key.startsWith("recapkit-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key))),
     ),
   );
   self.clients.claim();
@@ -30,7 +41,13 @@ self.addEventListener("fetch", (event) => {
 
   if (event.request.mode === "navigate") {
     event.respondWith(
-      fetch(event.request).catch(async () => (await caches.match("/")) || Response.error()),
+      fetch(event.request).then(async (response) => {
+        if (response.ok && url.pathname === "/") {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put("/", response.clone());
+        }
+        return response;
+      }).catch(async () => (await caches.match("/")) || Response.error()),
     );
     return;
   }

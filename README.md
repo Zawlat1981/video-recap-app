@@ -1,35 +1,35 @@
 # RecapKit Video Studio
 
-RecapKit is a Next.js creator workspace with a FastAPI/FFmpeg render queue for Burmese recap and dubbing workflows. A licensed Noto Sans Myanmar font is bundled for browser previews and video subtitle rendering; enter Burmese captions as Unicode text.
+RecapKit is a browser-based video editor with local FFmpeg.wasm processing and a bundled Noto Sans Myanmar font. Enter Burmese captions as Unicode text.
 
 ## Run locally
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r backend\requirements-dev.txt
-Copy-Item .env.example .env
 npm ci
+npm run dev
 ```
 
-In separate terminals, start `python -m uvicorn backend.main:app --reload --port 8000` and `npm run dev`. Configure an AI provider and a Myanmar/Thai-capable `VIDEO_FONT_PATH` in `.env` as needed. The backend setup, Phase 1–3 render operations, font setup, optional OpenCV install, and tests are documented in [backend/README.md](./backend/README.md).
+The editor does not require the backend. The separate legacy backend and its tests are documented in [backend/README.md](./backend/README.md).
 
 Run frontend checks with `npm run lint`, `npx tsc --noEmit`, and `npm run build`; run backend tests with `python -m pytest backend`.
 
 ## Use on Vercel and mobile
 
-The Next.js frontend is deployed on Vercel; its FastAPI/FFmpeg worker runs separately on Render. Uploads go directly from the browser to the API and do not pass through Vercel's request-body limit. `NEXT_PUBLIC_API_URL` can override the default Render service URL (`https://recapkit-video-backend.onrender.com`) in the Vercel project settings.
+Visit the deployed site online first and allow its offline assets to cache. Afterwards, the editor and FFmpeg engine can run without an internet connection in a compatible browser. The desktop sidebar and mobile bottom bar switch between the five editing tools.
 
-On a phone, open the Vercel URL in the browser. The feature menu becomes a horizontally scrollable toolbar; choose a workspace, upload the source video, and use trim, subtitle, voice, and export controls. Exports are rendered by the separately hosted backend.
+Video inputs are accessed locally through Blob URLs and FFmpeg's WORKERFS; the editor does not enforce a file-size limit. Browser memory, storage, and FFmpeg.wasm limits still apply, especially when exporting long or 4K videos. Output is held in memory, so successful export is not guaranteed for every file or device. Try 720p first. Microphone recording requires browser permission and a secure context.
 
-## Deploy the backend to Render
+The project auto-saves in this browser's IndexedDB: clip files and order, per-clip trim, speed, captions, imported font, music, voice recording, and export/adjustment settings. An older single-video draft is migrated on the first successful save. Use **Clear Draft / New Project** to delete the saved project and its media after confirmation. Use one editor tab at a time; tabs share the same draft and can overwrite each other's changes. The save status reports storage errors; wait for confirmation before closing the page. Browser storage quotas, private browsing, and browser eviction can prevent saving or remove drafts, so keep copies of original files.
+
+## Deploy the legacy backend to Render
+
+The current editor does not use this backend or expose its AI/cloud tools. The following instructions apply only to independent use of the legacy API.
 
 The root `render.yaml` Blueprint builds the Docker backend as `recapkit-video-backend` in Singapore on Render's **Free** web-service plan, enables the `/health` check, requires an API key, and stores files temporarily under `/tmp/recapkit-storage`. The container listens on Render's default web-service port, `10000`. It does not create or require a persistent disk or payment method.
 
 1. Push this repository to GitHub and open the Render Dashboard. Choose **New > Blueprint**, connect `Zawlat1981/video-recap-app`, and deploy the `main` branch.
 2. When prompted, set `RECAPKIT_API_KEY` to a long random secret. You may reuse the secret already saved in Hugging Face, or generate a new one. Never commit it or send it in chat.
 3. Wait until the service reports **Live** and `https://recapkit-video-backend.onrender.com/health` returns `{"status":"ok"}`.
-4. In Vercel project settings, set `NEXT_PUBLIC_API_URL` to `https://recapkit-video-backend.onrender.com` for Production and redeploy. The frontend defaults to this URL as well, but the explicit Vercel setting ensures it is clear which backend is active.
-5. In RecapKit, choose **Backend access** and enter the same Render secret on each device. It is stored only in that browser's local storage.
+4. Configure API clients with the backend URL and the API key.
 
 **Free-plan limitations:** the service sleeps after 15 minutes without traffic, may take about a minute to wake, and has only 512 MB RAM, 0.1 CPU, and 750 instance-hours per workspace each month. Render can restart it at any time. Its filesystem is ephemeral, so uploaded videos, renders, and jobs are deleted when it sleeps, restarts, or redeploys. Large or AI/Whisper-heavy renders may be slow or run out of memory; this setup is for temporary experimentation, not reliable production editing. The API key protects API routes; health checks are public, while UUID media URLs remain available to browser playback/download as long as that instance's files exist.

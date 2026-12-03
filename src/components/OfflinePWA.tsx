@@ -5,6 +5,7 @@ import { WifiOff } from "lucide-react";
 
 export function OfflinePWA() {
   const [offline, setOffline] = useState(false);
+  const [cacheError, setCacheError] = useState(false);
 
   useEffect(() => {
     const updateStatus = () => setOffline(!navigator.onLine);
@@ -13,7 +14,7 @@ export function OfflinePWA() {
     window.addEventListener("offline", updateStatus);
 
     if ("serviceWorker" in navigator) {
-      void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      void navigator.serviceWorker.register("/sw.js").catch(() => setCacheError(true));
     }
 
     return () => {
@@ -22,11 +23,11 @@ export function OfflinePWA() {
     };
   }, []);
 
-  if (!offline) return null;
+  if (!offline && !cacheError) return null;
   return (
     <div className="offline-banner" role="status">
       <WifiOff size={15} />
-      <span>Offline mode — ပြင်ဆင်ချက်များကို ဒီဖုန်းပေါ်မှာသုံးနိုင်ပါတယ်။</span>
+      <span>{cacheError ? "Offline cache စတင်မရပါ။ Internet ရှိချိန် ပြန်ဖွင့်ပါ။" : "Offline mode — ဒီစက်ပေါ်မှာ တည်းဖြတ်နိုင်ပါတယ်။"}</span>
     </div>
   );
 }
