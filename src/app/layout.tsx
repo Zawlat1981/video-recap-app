@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { OfflinePWA } from "../components/OfflinePWA";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,6 +16,16 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "RecapKit | Myanmar Creator Studio",
   description: "A video workspace for Myanmar creators.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "RecapKit",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#276f70",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -23,7 +34,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="my"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col" suppressHydrationWarning>{children}</body>
+      <body className="min-h-full flex flex-col" suppressHydrationWarning>
+        <OfflinePWA />
+        {children}
+      </body>
     </html>
   );
 }

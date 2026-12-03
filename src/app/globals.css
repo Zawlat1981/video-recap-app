@@ -710,6 +710,241 @@ a {
   margin: 0;
 }
 
+.offline-banner {
+  align-items: center;
+  background: #1d373b;
+  color: #fff;
+  display: flex;
+  font-size: 11px;
+  gap: 8px;
+  justify-content: center;
+  min-height: 34px;
+  padding: 7px 16px;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
+.local-studio {
+  margin-top: 20px;
+  padding: 20px;
+}
+
+.local-studio-heading,
+.local-track-heading {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.local-studio-heading h2 {
+  font-size: 18px;
+  margin: 5px 0 0;
+}
+
+.draft-state {
+  align-items: center;
+  color: #78898c;
+  display: inline-flex;
+  font-size: 9px;
+  gap: 5px;
+}
+
+.draft-state.saved {
+  color: #287466;
+}
+
+.local-timeline-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(280px, 0.85fr) minmax(360px, 1.15fr);
+  margin-top: 16px;
+}
+
+.local-preview {
+  align-self: start;
+  aspect-ratio: 16 / 9;
+  background: #172a2d;
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+}
+
+.local-preview video {
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.local-preview-text {
+  color: #fff;
+  left: 50%;
+  max-width: 88%;
+  position: absolute;
+  text-align: center;
+  text-shadow: 0 2px 4px #000, 1px 0 2px #000, -1px 0 2px #000;
+  transform: translate(-50%, -50%);
+  white-space: pre-wrap;
+}
+
+.local-drop {
+  align-items: center;
+  color: #dfeaea;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  justify-content: center;
+  width: 100%;
+}
+
+.local-drop input,
+.local-upload input {
+  height: 1px;
+  opacity: 0;
+  position: absolute;
+  width: 1px;
+}
+
+.local-controls,
+.local-text-tools,
+.local-adjustments,
+.local-assets {
+  display: grid;
+  gap: 10px;
+}
+
+.local-control-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.local-control-grid label,
+.local-adjustments label,
+.local-text-tools > label {
+  color: #526a6f;
+  display: flex;
+  flex-direction: column;
+  font-size: 9px;
+  gap: 5px;
+}
+
+.local-control-grid input,
+.local-control-grid select,
+.local-text-tools textarea {
+  background: #f8fafa;
+  border: 1px solid #d4e0e0;
+  border-radius: 7px;
+  color: var(--foreground);
+  min-height: 36px;
+  padding: 7px 8px;
+  width: 100%;
+}
+
+.local-text-tools textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.local-track {
+  background: #edf4f3;
+  border-radius: 9px;
+  padding: 9px;
+}
+
+.local-track-heading {
+  color: #526a6f;
+  font-size: 9px;
+  gap: 7px;
+  justify-content: flex-start;
+}
+
+.local-track-heading span {
+  margin-left: auto;
+}
+
+.local-track-bar {
+  background: #d6e2e1;
+  border-radius: 10px;
+  height: 10px;
+  margin-top: 8px;
+  overflow: hidden;
+  position: relative;
+}
+
+.local-track-bar span {
+  background: #72aaa3;
+  border-radius: 10px;
+  height: 100%;
+  position: absolute;
+}
+
+.local-adjustments {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.local-assets {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.local-upload {
+  align-items: center;
+  background: #f8fafa;
+  border: 1px solid #d4e0e0;
+  border-radius: 8px;
+  color: #526a6f;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 9px;
+  gap: 7px;
+  justify-content: center;
+  min-height: 38px;
+  position: relative;
+  width: 100%;
+}
+
+.local-upload.recording {
+  background: #f6e6e4;
+  border-color: #dba9a3;
+  color: #984d47;
+}
+
+.local-help,
+.local-export-status {
+  color: #647a7f;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.local-export-button {
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .offline-banner {
+    font-size: 10px;
+  }
+
+  .local-studio {
+    padding: 14px;
+  }
+
+  .local-timeline-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .local-control-grid,
+  .local-adjustments,
+  .local-assets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .local-preview {
+    max-height: 260px;
+  }
+}
+
 .upload-footer {
   align-items: center;
   border-top: 1px solid var(--line);

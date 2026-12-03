@@ -35,6 +35,7 @@ import { ChangeEvent, DragEvent, FormEvent, useEffect, useRef, useState } from "
 import { AngelChatBubble, AngelHalo } from "../components/AngelHalo";
 import { Phase2Studio } from "../components/Phase2Studio";
 import type { Phase2Tab } from "../components/Phase2Studio";
+import { LocalEditingStudio } from "../components/LocalEditingStudio";
 import type { Phase3Tab } from "../components/Phase3Studio";
 import type { RenderJob } from "../lib/phase2";
 import type { CreatorTemplate } from "../lib/templates";
@@ -197,7 +198,9 @@ export default function Home() {
   const [recapSeconds, setRecapSeconds] = useState<number>(600);
   const [voiceoverMode, setVoiceoverMode] = useState<VoiceoverMode>("recap");
   const [sourceLanguage, setSourceLanguage] = useState<SourceLanguage>("th");
-  const [voice, setVoice] = useState<"my-MM-NilarNeural" | "my-MM-ThihaNeural">("my-MM-NilarNeural");
+  const [voice, setVoice] = useState<
+    "my-MM-NilarNeural" | "my-MM-ThihaNeural" | "shoon" | "thazin" | "ko-banyar" | "htet-myat"
+  >("my-MM-NilarNeural");
   const [includeOriginalAudio, setIncludeOriginalAudio] = useState(true);
   const [backgroundVolume, setBackgroundVolume] = useState(20);
   const [error, setError] = useState<string | null>(null);
@@ -1233,15 +1236,27 @@ export default function Home() {
               <label className="style-field">
                 <span>Burmese voice</span>
                 <select value={voice} onChange={(event) => setVoice(event.target.value as typeof voice)}>
-                  <option value="my-MM-NilarNeural">Nilar · Female</option>
-                  <option value="my-MM-ThihaNeural">Thiha · Male</option>
+                  <optgroup label="Azure · cloud">
+                    <option value="my-MM-NilarNeural">Nilar · Female</option>
+                    <option value="my-MM-ThihaNeural">Thiha · Male</option>
+                  </optgroup>
+                  <optgroup label="Nara Mini · local CPU">
+                    <option value="shoon">Shoon</option>
+                    <option value="thazin">Thazin</option>
+                    <option value="ko-banyar">Ko Banyar</option>
+                    <option value="htet-myat">Htet Myat</option>
+                  </optgroup>
                 </select>
               </label>
             </div>
             <p className="voiceover-note">
-              {voiceoverMode === "recap"
-                ? "Uses the source transcript to write a new Burmese recap script. Provide SRT above or transcribe Burmese speech from the video."
-                : "Provide Thai SRT above or transcribe Thai dialogue from the source audio. The dialogue is translated into Burmese before voice synthesis."}
+              {voice.startsWith("my-MM-")
+                ? voiceoverMode === "recap"
+                  ? "Uses the source transcript to write a new Burmese recap script. Provide SRT above or transcribe Burmese speech from the video."
+                  : "Provide Thai SRT above or transcribe Thai dialogue from the source audio. The dialogue is translated into Burmese before voice synthesis."
+                : `${voiceoverMode === "recap"
+                  ? "Uses the source transcript to write a new Burmese recap script."
+                  : "Translates Thai dialogue directly into Burmese before voice synthesis."} Nara runs locally on the backend CPU; download the selected voice model there before using it.`}
             </p>
             <label className="voiceover-toggle">
               <input type="checkbox" checked={includeOriginalAudio} onChange={(event) => setIncludeOriginalAudio(event.target.checked)} />
@@ -1257,6 +1272,8 @@ export default function Home() {
           <div className="setup-hint"><Sparkles size={15} /><span>Audio and subtitle renders run in a persistent local queue. Cloud storage and AI captioning are planned next.</span></div>
         </aside>
       </section>
+
+      <LocalEditingStudio file={file} previewUrl={previewUrl} duration={videoDuration} />
 
       <section className="phase-one-section panel" id="phase1" aria-labelledby="phase-one-title">
         <div className="phase-one-heading">
