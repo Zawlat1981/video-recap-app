@@ -17,6 +17,8 @@ Run frontend checks with `npm run lint`, `npx tsc --noEmit`, and `npm run build`
 
 Visit the deployed site online first and allow its offline assets to cache. Afterwards, the editor and FFmpeg engine can run without an internet connection in a compatible browser. The desktop sidebar and mobile bottom bar switch between the five editing tools.
 
+The service worker checks the network first for the app shell and static assets, falling back to the last cached copy when the network is unavailable. API responses are not cached. When an updated worker is ready, use the Refresh button after saving your draft and finishing any export; refreshing cancels an active export. The LOCAL label describes on-device editing, not network connectivity. The offline banner reflects the browser's network status, which may not detect every internet outage.
+
 Video inputs are accessed locally through Blob URLs and FFmpeg's WORKERFS; the editor does not enforce a file-size limit. Browser memory, storage, and FFmpeg.wasm limits still apply, especially when exporting long or 4K videos. Output is held in memory, so successful export is not guaranteed for every file or device. Try 720p first. Microphone recording requires browser permission and a secure context.
 
 MP4 export uses FFmpeg's Web Worker and the `ultrafast` preset. Progress is an estimate based on output duration and reaches 100% only after the video is saved to IndexedDB. Cancel stops the worker. The latest completed video is kept separately from the project draft; use **Download video** to save it again or **Delete saved export** to free space. If storage fails, download the in-memory result before leaving the page. Browser storage can be evicted or cleared.

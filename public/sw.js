@@ -1,4 +1,4 @@
-const CACHE_NAME = "recapkit-shell-v8";
+const CACHE_NAME = "recapkit-shell-v9";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -15,12 +15,12 @@ const APP_SHELL = [
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(APP_SHELL);
+    await cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: "reload" })));
     const page = await cache.match("/");
     const html = await page.text();
     const assets = [...html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)]
       .map((match) => match[1].replace(/&amp;/g, "&"));
-    await cache.addAll([...new Set(assets)]);
+    await cache.addAll([...new Set(assets)].map((url) => new Request(url, { cache: "reload" })));
     await self.skipWaiting();
   })());
 });
@@ -52,29 +52,27 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  const navigation = event.request.mode === "navigate" && url.pathname === "/";
+  const asset = APP_SHELL.includes(url.pathname) && url.pathname !== "/" || url.pathname.startsWith("/_next/static/");
+  if ((!navigation && !asset) || event.request.headers.has("range")) return;
 
-  if (event.request.mode === "navigate") {
-    event.respondWith(
-      fetch(event.request).then(async (response) => {
-        if (response.ok && url.pathname === "/") {
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(event.request, { cache: "no-cache" });
+      if (response.ok) {
+        try {
           const cache = await caches.open(CACHE_NAME);
-          await cache.put("/", response.clone());
+          await cache.put(navigation ? "/" : event.request, response.clone());
+        } catch (error) {
+          console.error("RecapKit offline cache update failed:", error);
         }
-        return response;
-      }).catch(async () => (await caches.match("/")) || Response.error()),
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(event.request).then((cached) =>
-      cached || fetch(event.request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      }),
-    ),
-  );
+      }
+      return response;
+    } catch (error) {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(navigation ? "/" : event.request);
+      if (cached) return cached;
+      throw error;
+    }
+  })());
 });

@@ -754,15 +754,10 @@ export function LocalEditingStudio() {
   return (
     <main className="editor-app">
       <header className="editor-header">
-        <div className="editor-brand"><span><Clapperboard size={22} /></span><div><strong>recapkit</strong><small>OFFLINE VIDEO STUDIO</small></div></div>
+        <div className="editor-brand"><span><Clapperboard size={22} /></span><div><strong>recapkit</strong><small>LOCAL VIDEO STUDIO</small></div></div>
         <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending} onClick={() => void newProject()}>Clear Draft / New Project</button>
       </header>
       {saveStatus && <p className="editor-draft-status" role="status">{saveStatus}</p>}
-      {exportProgress !== null && <div className="editor-export-status" role="status">
-        <label htmlFor="export-progress">{busy && exportJob.current ? "Exporting..." : exportProgress === 100 ? "Export complete" : "Export stopped"} {exportProgress}%</label>
-        <progress id="export-progress" max={100} value={exportProgress} />
-        {busy && exportJob.current && <button type="button" className="editor-secondary" onClick={cancelExport}>Cancel Export</button>}
-      </div>}
       {exportWarning && <p className="editor-message" role="status">{exportWarning}</p>}
       {savedExport && <div className="editor-export-status">
         <button type="button" className="editor-primary" onClick={() => download(savedExport, "recapkit-video.mp4")}><Download size={16} /> Download video</button>
@@ -771,17 +766,20 @@ export function LocalEditingStudio() {
           void discard.then((blob) => { setSavedExport(blob); setExportStored(true); }).catch((error) => setExportWarning(`Export ဖျက်မရပါ။ ${error instanceof Error ? error.message : ""}`));
         }}>{exportStored ? "Delete saved export" : "Discard unsaved export"}</button>
       </div>}
-      <fieldset className="editor-layout" disabled={busy}>
+      <div className="editor-layout">
         <nav className="editor-nav" aria-label="Editing tools">
+          <fieldset className="editor-controls" disabled={busy}>
           <div className="editor-nav-title">EDITING TOOLS</div>
           {tools.map(({ id, name, icon: Icon }) => (
             <button type="button" className={tool === id ? "active" : ""} key={id} onClick={() => setTool(id)} aria-current={tool === id ? "page" : undefined}>
               <Icon size={20} /><span>{name}</span>
             </button>
           ))}
+          </fieldset>
         </nav>
         <div className="editor-main">
           <section className="editor-preview-card" aria-label="Video preview">
+            <fieldset className="editor-controls" disabled={busy}>
             <div className="editor-section-head"><div><span className="editor-kicker">YOUR WORKSPACE</span><h1>Video preview</h1></div>
               <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change video" : "Choose video"}<input type="file" accept="video/*,.mkv" onChange={(event) => { addClips(event.target.files, true); event.target.value = ""; }} /></label>
             </div>
@@ -846,9 +844,11 @@ export function LocalEditingStudio() {
               <div className="editor-trim-range-label"><span>0 sec</span><span>{duration.toFixed(2)} sec</span></div>
               <p>လိမ္မော်ရောင်သည် ရွေးထားသော အပိုင်းဖြစ်သည်။ Apply Trim သည် ထိုအပိုင်းကိုထားပြီး Cut Out Range သည် ထိုအပိုင်းကို ဖယ်ရှားမည်။</p>
             </div>}
+            </fieldset>
           </section>
           <section className="editor-panel" aria-live="polite">
-            <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">OFFLINE</span></div>
+            <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">LOCAL</span></div>
+            <fieldset className="editor-controls" disabled={busy}>
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
               <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>
@@ -894,10 +894,21 @@ export function LocalEditingStudio() {
               <p className="editor-hint">4K နှင့် ဖိုင်ကြီးများသည် ဖုန်းပေါ်တွင် အချိန်ကြာပြီး memory မလုံလောက်နိုင်ပါ။ ပထမဆုံး 720p ဖြင့် စမ်းပါ။ ဖုန်းပေါ်တွင် browser သို့မဟုတ် OS က background export ကို ရပ်ဆိုင်းနိုင်သဖြင့် app ကို ဖွင့်ထားပါ။</p>
               <button type="button" className="editor-primary" disabled={!currentClip || busy || recording} onClick={() => void render()}><Download size={16} /> {busy ? "Exporting…" : "Export offline MP4"}</button>
             </div>}
+            </fieldset>
+            {tool === "export" && (exportProgress !== null || (savedExport && exportStored)) && <div className="editor-export-progress">
+              <span role="status">{exportProgress === 100 || (exportProgress === null && savedExport && exportStored)
+                ? "100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ"
+                : busy && exportJob.current ? `Exporting... ${exportProgress}%` : `Export stopped ${exportProgress}%`}</span>
+              {exportProgress !== null && <div className="editor-export-progress-row">
+                <progress aria-label="Export progress" max={100} value={exportProgress} />
+                {busy && exportJob.current && exportProgress < 100 && <button type="button" className="editor-secondary" onClick={cancelExport}>Cancel Export</button>}
+              </div>}
+              {savedExport && (exportProgress === 100 || (exportProgress === null && exportStored)) && <button type="button" className="editor-primary" onClick={() => download(savedExport, "recapkit-video.mp4")}><Download size={16} /> 100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ</button>}
+            </div>}
             {message && <p className="editor-message" role="status">{message}</p>}
           </section>
         </div>
-      </fieldset>
+      </div>
     </main>
   );
 }

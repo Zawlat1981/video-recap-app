@@ -92,6 +92,13 @@ body {
 .editor-message { margin: 18px 0 0; padding: 11px; border-radius: 8px; background: #edf6f2; color: #385e52; font-size: 12px; overflow-wrap: anywhere; }
 .editor-export-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; font-size: 13px; }
 .editor-export-status progress { width: min(320px, 100%); accent-color: #267c63; }
+.editor-controls { min-width: 0; margin: 0; padding: 0; border: 0; }
+.editor-export-progress { display: grid; gap: 8px; margin-top: 16px; font-size: 13px; font-weight: 700; }
+.editor-export-progress-row { display: flex; align-items: center; gap: 12px; }
+.editor-export-progress progress { flex: 1; min-width: 0; height: 18px; accent-color: #267c63; }
+.editor-export-progress progress::-webkit-progress-value { background: #267c63; }
+.editor-export-progress progress::-moz-progress-bar { background: #267c63; }
+.editor-export-progress .editor-primary { width: 100%; }
 .editor-clip-list { list-style: none; display: grid; gap: 7px; margin: 0; padding: 0; }
 .editor-clip-list li { display: flex; align-items: center; border: 1px solid #e0ebe6; border-radius: 8px; padding: 4px; min-width: 0; }
 .editor-clip-list button { background: transparent; border: 0; cursor: pointer; color: #668078; padding: 7px; }
@@ -104,6 +111,7 @@ body {
   .editor-main { grid-template-columns: 1fr; gap: 12px; padding: 14px; }
   .editor-preview-card, .editor-panel { padding: 14px; }
   .editor-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 40; display: flex; justify-content: space-around; padding: 5px 3px calc(5px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid #dce8e5; box-shadow: 0 -3px 12px #203b3d0c; }
+  .editor-nav .editor-controls { display: flex; width: 100%; }
   .editor-nav-title { display: none; }
   .editor-nav button { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 7px 2px; font-size: 9px; text-align: center; }
   .editor-nav button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
@@ -796,6 +804,7 @@ a {
   top: 0;
   z-index: 100;
 }
+.offline-refresh { color: #1d373b; background: #fff; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
 
 .local-studio {
   margin-top: 20px;
