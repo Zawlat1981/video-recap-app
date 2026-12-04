@@ -210,3 +210,38 @@ export async function clearDraft(): Promise<void> {
     await done;
   } finally { db.close(); }
 }
+
+export async function loadExport(): Promise<Blob | null> {
+  const db = await openDatabase();
+  try {
+    const value: unknown = await requestValue(db.transaction("files", "readonly").objectStore("files").get("latest-export"));
+    if (value === undefined) return null;
+    if (!(value instanceof Blob) || !value.size) throw new Error("Saved export is invalid.");
+    return value;
+  } finally { db.close(); }
+}
+
+export async function saveExport(blob: Blob, signal: AbortSignal): Promise<void> {
+  const db = await openDatabase();
+  try {
+    if (signal.aborted) throw new DOMException("Export cancelled.", "AbortError");
+    const tx = db.transaction("files", "readwrite");
+    const done = transactionDone(tx);
+    const abort = () => tx.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      tx.objectStore("files").put(blob, "latest-export");
+      await done;
+    } finally { signal.removeEventListener("abort", abort); }
+  } finally { db.close(); }
+}
+
+export async function clearExport(): Promise<void> {
+  const db = await openDatabase();
+  try {
+    const tx = db.transaction("files", "readwrite");
+    const done = transactionDone(tx);
+    tx.objectStore("files").delete("latest-export");
+    await done;
+  } finally { db.close(); }
+}

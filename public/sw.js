@@ -1,4 +1,4 @@
-const CACHE_NAME = "recapkit-shell-v7";
+const CACHE_NAME = "recapkit-shell-v8";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -32,6 +32,20 @@ self.addEventListener("activate", (event) => {
     ),
   );
   self.clients.claim();
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const client = windows.find((window) => new URL(window.url).origin === self.location.origin);
+    if (client) {
+      await client.focus();
+      client.postMessage({ type: "recapkit-export-ready" });
+    } else {
+      await self.clients.openWindow("/?export=ready");
+    }
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
