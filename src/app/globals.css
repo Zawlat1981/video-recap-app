@@ -64,6 +64,12 @@ body {
 .editor-overlay--shake-pop { animation: editor-caption-pop .45s ease-out both; }
 @keyframes editor-caption-pop { 0% { transform: translate(-50%, -50%) scale(.8) rotate(-2deg); } 45% { transform: translate(-50%, -50%) scale(1.12) rotate(2deg); } 70% { transform: translate(-50%, -50%) scale(.96) rotate(-1deg); } 100% { transform: translate(-50%, -50%) scale(1) rotate(0); } }
 .editor-file { color: #69827b; font-size: 11px; overflow-wrap: anywhere; margin-top: 12px; display: flex; justify-content: space-between; gap: 8px; }
+.editor-trim-range { display: grid; gap: 6px; margin-top: 14px; color: #4a665e; font-size: 11px; }
+.editor-trim-range-label { display: flex; justify-content: space-between; gap: 8px; }
+.editor-trim-track { position: relative; height: 18px; border-radius: 5px; background: #dce8e5; }
+.editor-trim-highlight { position: absolute; inset-block: 0; background: #f27b32; border-radius: 4px; }
+.editor-trim-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #203b3d; transform: translateX(-50%); }
+.editor-trim-range p { margin: 0; line-height: 1.5; }
 .editor-fields { display: grid; gap: 16px; font-size: 13px; }
 .editor-fields p { color: #718881; margin: 0; line-height: 1.6; }
 .editor-fields label:not(.editor-upload) { display: grid; gap: 7px; color: #4a665e; font-size: 12px; font-weight: 600; min-width: 0; }

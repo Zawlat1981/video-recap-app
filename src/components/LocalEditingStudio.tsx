@@ -118,10 +118,17 @@ export function LocalEditingStudio() {
   const importedFace = useRef<FontFace | null>(null);
   const fontRequest = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const previewingTrimStart = useRef(false);
   const currentClip = clips[selected];
   const start = currentClip?.start ?? 0;
   const end = currentClip?.end ?? duration;
   const caption = captions[captionIndex];
+  const rangeFrom = Number(trimStartText);
+  const rangeTo = Number(trimEndText);
+  const validRange = !!currentClip && duration > 0 && !!trimStartText.trim() && !!trimEndText.trim() &&
+    Number.isFinite(rangeFrom) && Number.isFinite(rangeTo) &&
+    rangeFrom >= (currentClip.rangeStart ?? 0) && rangeTo <= Math.min(currentClip.rangeEnd ?? duration, duration) &&
+    rangeFrom < rangeTo;
 
   function updateCaption(update: Partial<Caption>) {
     setCaptions((existing) => existing.map((item, index) => index === captionIndex ? { ...item, ...update } : item));
@@ -181,6 +188,7 @@ export function LocalEditingStudio() {
     if (!currentClip?.file) return;
     const url = URL.createObjectURL(currentClip.file);
     const timer = window.setTimeout(() => {
+      previewingTrimStart.current = false;
       setPreviewUrl(url); setDuration(0); setTime(currentClip.start);
       setTrimStartText(String(currentClip.start));
       setTrimEndText(currentClip.end === null ? "" : String(currentClip.end));
@@ -239,6 +247,46 @@ export function LocalEditingStudio() {
       setTime(from);
     }
     setMessage("Trim ဖြတ်တောက်ပြီးပါပြီ။ Preview နှင့် export တွင် အသုံးပြုထားပါပြီ။");
+  }
+
+  function previewTrimStart(value: string) {
+    setTrimStartText(value);
+    const position = Number(value);
+    const video = videoRef.current;
+    if (!currentClip || !video || !value.trim() || !Number.isFinite(position) || !duration ||
+      position < (currentClip.rangeStart ?? 0) || position > Math.min(currentClip.rangeEnd ?? duration, duration)) return;
+    video.pause();
+    previewingTrimStart.current = true;
+    video.currentTime = position;
+    setTime(position);
+  }
+
+  function cutOutRange() {
+    if (!currentClip || !Number.isFinite(duration) || duration <= 0) {
+      setMessage("Video ကြာချိန်ကို မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။");
+      return;
+    }
+    const clipEnd = Math.min(currentClip.end ?? duration, duration);
+    if (!validRange || rangeFrom < currentClip.start || rangeTo > clipEnd || rangeTo - rangeFrom < 0.05) {
+      setMessage(`Cut Out အချိန်ကို လက်ရှိ clip ၏ ${currentClip.start.toFixed(2)}–${clipEnd.toFixed(2)} စက္ကန့်အတွင်း အနည်းဆုံး 0.05 စက္ကန့် ရွေးပါ။`);
+      return;
+    }
+    const leftLength = rangeFrom - currentClip.start;
+    const rightLength = clipEnd - rangeTo;
+    if ((leftLength > 0 && leftLength < 0.05) || (rightLength > 0 && rightLength < 0.05)) {
+      setMessage("ကျန်မည့် အပိုင်းတစ်ခုစီကို အနည်းဆုံး 0.05 စက္ကန့် ထားပါ။");
+      return;
+    }
+    if (leftLength === 0 && rightLength === 0) {
+      setMessage("Clip တစ်ခုလုံး ဖျက်ရန် Delete Part ကို အသုံးပြုပါ။");
+      return;
+    }
+    const sourceId = currentClip.sourceId ?? currentClip.id;
+    const remaining: Clip[] = [];
+    if (leftLength > 0) remaining.push({ ...currentClip, id: crypto.randomUUID(), sourceId, end: rangeFrom, rangeStart: currentClip.start, rangeEnd: rangeFrom });
+    if (rightLength > 0) remaining.push({ ...currentClip, id: crypto.randomUUID(), sourceId, start: rangeTo, end: clipEnd, rangeStart: rangeTo, rangeEnd: clipEnd });
+    setClips((items) => [...items.slice(0, selected), ...remaining, ...items.slice(selected + 1)]);
+    setMessage("ရွေးထားသောအပိုင်းကို ဖြတ်ထုတ်ပြီးပါပြီ။ ကျန်အပိုင်းများကို Merge Clips တွင် ရွေးကြည့်နိုင်ပြီး export တွင် အစီအစဉ်အတိုင်း ဆက်ပါမည်။");
   }
 
   function splitAtPlayhead() {
@@ -518,8 +566,15 @@ export function LocalEditingStudio() {
                       }
                       if (currentClip.start > 0) event.currentTarget.currentTime = currentClip.start;
                     }
+                  }} onPlay={(event) => {
+                    previewingTrimStart.current = false;
+                    const video = event.currentTarget;
+                    if (video.currentTime < currentClip.start || (currentClip.end !== null && video.currentTime >= currentClip.end)) {
+                      video.currentTime = currentClip.start;
+                    }
                   }} onTimeUpdate={(event) => {
                     const video = event.currentTarget;
+                    if (previewingTrimStart.current && video.paused) { setTime(video.currentTime); return; }
                     const clipEnd = currentClip.end ?? duration;
                     if (currentClip.end !== null && video.currentTime >= clipEnd) {
                       video.pause();
@@ -529,6 +584,7 @@ export function LocalEditingStudio() {
                     setTime(video.currentTime);
                   }} onSeeked={(event) => {
                     const video = event.currentTarget;
+                    if (previewingTrimStart.current && video.paused) { setTime(video.currentTime); return; }
                     const clipEnd = currentClip.end ?? duration;
                     if (video.currentTime < currentClip.start) video.currentTime = currentClip.start;
                     else if (currentClip.end !== null && video.currentTime > clipEnd) video.currentTime = clipEnd;
@@ -544,15 +600,24 @@ export function LocalEditingStudio() {
               ) : <div className="editor-empty"><Film size={34} /><strong>သင့် video ကို ရွေးပါ</strong><small>Video ဖိုင်များကို ဒီစက်ပေါ်မှာပဲ တည်းဖြတ်ပါတယ်။</small></div>}
             </div>
             {currentClip && <div className="editor-file">{currentClip.file.name} <span>{duration ? `${duration.toFixed(1)} sec` : ""}</span></div>}
+            {tool === "cut" && currentClip && duration > 0 && <div className="editor-trim-range">
+              <div className="editor-trim-range-label"><strong>Selected range</strong><span>{validRange ? `${rangeFrom.toFixed(2)}–${rangeTo.toFixed(2)} sec` : "Start / End အချိန် မှန်ကန်စွာ ရွေးပါ"}</span></div>
+              <div className="editor-trim-track" role="img" aria-label={validRange ? `Selected range ${rangeFrom.toFixed(2)} to ${rangeTo.toFixed(2)} seconds of ${duration.toFixed(2)} seconds` : "No valid range selected"}>
+                {validRange && <div className="editor-trim-highlight" style={{ left: `${rangeFrom / duration * 100}%`, width: `${(rangeTo - rangeFrom) / duration * 100}%` }} />}
+                <div className="editor-trim-playhead" style={{ left: `${Math.min(100, Math.max(0, time / duration * 100))}%` }} />
+              </div>
+              <div className="editor-trim-range-label"><span>0 sec</span><span>{duration.toFixed(2)} sec</span></div>
+              <p>လိမ္မော်ရောင်သည် ရွေးထားသော အပိုင်းဖြစ်သည်။ Apply Trim သည် ထိုအပိုင်းကိုထားပြီး Cut Out Range သည် ထိုအပိုင်းကို ဖယ်ရှားမည်။</p>
+            </div>}
           </section>
           <section className="editor-panel" aria-live="polite">
             <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">OFFLINE</span></div>
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
-              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => setTrimStartText(event.target.value)} /></label>
+              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>
                 <label>End (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimEndText} onChange={(event) => setTrimEndText(event.target.value)} /></label>
                 <label>Speed<select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={1.5}>1.5×</option><option value={2}>2×</option></select></label></div>
-              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
+              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={cutOutRange}>Cut Out Range (သတ်မှတ်အပိုင်း ဖြတ်ထုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
               <p className="editor-hint">Apply Trim ပြီးမှ Preview နှင့် Export တွင် အသုံးပြုပါမည်။ Split Clip သည် လက်ရှိ playback နေရာတွင် ခွဲပြီး Delete Part သည် ရွေးထားသောအပိုင်းကို ဖယ်ရှားပါမည်။ Speed သည် video အားလုံးအတွက် ဖြစ်သည်။</p>
             </div>}
             {tool === "merge" && <div className="editor-fields">

@@ -23,6 +23,8 @@ The project auto-saves in this browser's IndexedDB: clip files and order, per-cl
 
 In **Cut & Trim**, set start/end and press **Apply Trim** to preview and export only that range. Pause playback at a point inside a clip and press **Split Clip** to create two editable parts; select an unwanted part and press **Delete Part**. In **Text & Fonts**, choose a preset or customize text width, outline, shadow, and background. The same layout and styles are rendered into the exported video. Burmese captions wrap by grapheme boundaries to fit the selected text width.
 
+The orange timeline shows the pending Start–End range on the source video; changing Start pauses and seeks the preview to that point. **Apply Trim** keeps the selected range, while **Cut Out Range** removes it from the currently applied clip and joins the remaining parts in the export. Preview the parts individually via **Merge Clips**. Cut ranges and each remaining part must be at least 0.05 seconds; use **Delete Part** to remove a whole clip.
+
 ## Deploy the legacy backend to Render
 
 The current editor does not use this backend or expose its AI/cloud tools. The following instructions apply only to independent use of the legacy API.
