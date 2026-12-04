@@ -1,4 +1,4 @@
-const CACHE_NAME = "recapkit-shell-v5";
+const CACHE_NAME = "recapkit-shell-v6";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",

@@ -70,6 +70,36 @@ async function checkExec(ffmpeg: FFmpeg, args: string[]) {
   if (exit !== 0) throw new Error(`FFmpeg failed (code ${exit}).`);
 }
 
+async function loadEngine(ffmpeg: FFmpeg) {
+  await ffmpeg.load({
+    classWorkerURL: new URL("/ffmpeg/ffmpeg-worker.js", location.origin).href,
+    coreURL: new URL("/ffmpeg/ffmpeg-core-esm.js", location.origin).href,
+    wasmURL: new URL("/ffmpeg/ffmpeg-core.wasm", location.origin).href,
+  });
+}
+
+async function validatePreviewFile(file: File): Promise<void> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("ဖြတ်ပြီးသား video ကို ဖွင့်ရန် အချိန်ကြာလွန်းနေပါသည်။")), 30_000);
+      video.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        if (Number.isFinite(video.duration) && video.duration > 0) resolve();
+        else reject(new Error("ဖြတ်ပြီးသား video ၏ ကြာချိန်ကို ဖတ်မရပါ။"));
+      };
+      video.onerror = () => { window.clearTimeout(timer); reject(new Error("ဖြတ်ပြီးသား video ကို ဤ browser တွင် ဖွင့်မရပါ။")); };
+      video.preload = "metadata";
+      video.src = url;
+    });
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function probe(ffmpeg: FFmpeg, name: string, index: number): Promise<{ duration: number; audio: boolean }> {
   const output = `probe${index}.json`;
   await ffmpeg.ffprobe(["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", name, "-o", output]);
@@ -85,6 +115,7 @@ export function LocalEditingStudio() {
   const [tool, setTool] = useState<Tool>("cut");
   const [clips, setClips] = useState<Clip[]>([]);
   const [selected, setSelected] = useState(0);
+  const [clipHistory, setClipHistory] = useState<{ clips: Clip[]; selected: number }[]>([]);
   const [duration, setDuration] = useState(0);
   const [trimStartText, setTrimStartText] = useState("0");
   const [trimEndText, setTrimEndText] = useState("");
@@ -106,7 +137,7 @@ export function LocalEditingStudio() {
   const [filter, setFilter] = useState<Filter>("none");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [previewUrl, setPreviewUrl] = useState("");
+  const [preview, setPreview] = useState<{ id: string; url: string } | null>(null);
   const [time, setTime] = useState(0);
   const [draftState, setDraftState] = useState<"loading" | "ready" | "error" | "clearing">("loading");
   const [saveStatus, setSaveStatus] = useState("");
@@ -132,6 +163,19 @@ export function LocalEditingStudio() {
 
   function updateCaption(update: Partial<Caption>) {
     setCaptions((existing) => existing.map((item, index) => index === captionIndex ? { ...item, ...update } : item));
+  }
+
+  function rememberClips() {
+    setClipHistory((history) => [...history, { clips, selected }]);
+  }
+
+  function undoClipEdit() {
+    const previous = clipHistory[clipHistory.length - 1];
+    if (!previous) return;
+    setClips(previous.clips);
+    setSelected(previous.selected);
+    setClipHistory((history) => history.slice(0, -1));
+    setMessage("နောက်ဆုံး clip ပြင်ဆင်မှုကို ပြန်နောက်ဆုတ်ပြီးပါပြီ။");
   }
 
   useEffect(() => {
@@ -189,7 +233,7 @@ export function LocalEditingStudio() {
     const url = URL.createObjectURL(currentClip.file);
     const timer = window.setTimeout(() => {
       previewingTrimStart.current = false;
-      setPreviewUrl(url); setDuration(0); setTime(currentClip.start);
+      setPreview({ id: currentClip.id, url }); setDuration(0); setTime(currentClip.start);
       setTrimStartText(String(currentClip.start));
       setTrimEndText(currentClip.end === null ? "" : String(currentClip.end));
     }, 0);
@@ -202,6 +246,7 @@ export function LocalEditingStudio() {
 
   function addClips(files: FileList | null, replace: boolean) {
     if (!files?.length) return;
+    rememberClips();
     const next = Array.from(files).map((file) => {
       const id = crypto.randomUUID();
       return { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
@@ -216,6 +261,7 @@ export function LocalEditingStudio() {
   function moveClip(index: number, direction: number) {
     const target = index + direction;
     if (target < 0 || target >= clips.length) return;
+    rememberClips();
     const next = [...clips];
     [next[index], next[target]] = [next[target], next[index]];
     setClips(next);
@@ -223,6 +269,7 @@ export function LocalEditingStudio() {
   }
 
   function removeClip(index: number) {
+    rememberClips();
     setClips((items) => items.filter((_, clipIndex) => clipIndex !== index));
     setSelected((current) => Math.max(0, current > index ? current - 1 : current === index ? Math.min(index, clips.length - 2) : current));
   }
@@ -241,7 +288,10 @@ export function LocalEditingStudio() {
       setMessage(`Trim အချိန်ကို ${clipStart.toFixed(2)}–${clipEnd.toFixed(2)} စက္ကန့်အတွင်း အနည်းဆုံး 0.05 စက္ကန့် ရွေးပါ။`);
       return;
     }
-    setClips((items) => items.map((item, index) => index === selected ? { ...item, start: from, end: to } : item));
+    if (from !== currentClip.start || to !== (currentClip.end ?? duration)) {
+      rememberClips();
+      setClips((items) => items.map((item, index) => index === selected ? { ...item, start: from, end: to } : item));
+    }
     if (videoRef.current) {
       videoRef.current.currentTime = from;
       setTime(from);
@@ -261,7 +311,8 @@ export function LocalEditingStudio() {
     setTime(position);
   }
 
-  function cutOutRange() {
+  async function cutOutRange() {
+    if (busy) return;
     if (!currentClip || !Number.isFinite(duration) || duration <= 0) {
       setMessage("Video ကြာချိန်ကို မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။");
       return;
@@ -281,12 +332,43 @@ export function LocalEditingStudio() {
       setMessage("Clip တစ်ခုလုံး ဖျက်ရန် Delete Part ကို အသုံးပြုပါ။");
       return;
     }
-    const sourceId = currentClip.sourceId ?? currentClip.id;
-    const remaining: Clip[] = [];
-    if (leftLength > 0) remaining.push({ ...currentClip, id: crypto.randomUUID(), sourceId, end: rangeFrom, rangeStart: currentClip.start, rangeEnd: rangeFrom });
-    if (rightLength > 0) remaining.push({ ...currentClip, id: crypto.randomUUID(), sourceId, start: rangeTo, end: clipEnd, rangeStart: rangeTo, rangeEnd: clipEnd });
-    setClips((items) => [...items.slice(0, selected), ...remaining, ...items.slice(selected + 1)]);
-    setMessage("ရွေးထားသောအပိုင်းကို ဖြတ်ထုတ်ပြီးပါပြီ။ ကျန်အပိုင်းများကို Merge Clips တွင် ရွေးကြည့်နိုင်ပြီး export တွင် အစီအစဉ်အတိုင်း ဆက်ပါမည်။");
+    const remaining: [number, number][] = [];
+    if (leftLength > 0) remaining.push([currentClip.start, rangeFrom]);
+    if (rightLength > 0) remaining.push([rangeTo, clipEnd]);
+    setBusy(true);
+    setMessage("ရွေးထားသောအပိုင်းကို ဖယ်ပြီး video ကို ပြန်ဆက်နေပါတယ်။ အချိန်ယူနိုင်ပါတယ်…");
+    const ffmpeg = new FFmpeg();
+    let lastError = "";
+    ffmpeg.on("log", ({ message: log }) => { if (/error|invalid|failed/i.test(log)) lastError = log; });
+    try {
+      await loadEngine(ffmpeg);
+      await ffmpeg.createDir("/inputs");
+      await ffmpeg.mount("WORKERFS" as FFFSType, { blobs: [{ name: "source", data: currentClip.file }] }, "/inputs");
+      const info = await probe(ffmpeg, "/inputs/source", 0);
+      const filters: string[] = [];
+      const labels: string[] = [];
+      remaining.forEach(([from, to], index) => {
+        filters.push(`[0:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v${index}]`);
+        if (info.audio) filters.push(`[0:a]atrim=start=${from}:end=${to},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${to - from}[a${index}]`);
+        labels.push(`[v${index}]${info.audio ? `[a${index}]` : ""}`);
+      });
+      filters.push(`${labels.join("")}concat=n=${remaining.length}:v=1:a=${info.audio ? 1 : 0}[outv]${info.audio ? "[outa]" : ""}`);
+      const args = ["-i", "/inputs/source", "-filter_complex", filters.join(";"), "-map", "[outv]"];
+      if (info.audio) args.push("-map", "[outa]", "-c:a", "aac", "-b:a", "128k");
+      args.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-threads", "1", "-movflags", "+faststart", "cut.mp4");
+      await checkExec(ffmpeg, args);
+      const data = await ffmpeg.readFile("cut.mp4");
+      if (typeof data === "string" || !data.length) throw new Error("ဖြတ်ပြီးသား video ဖိုင် မရရှိပါ။");
+      const file = new File([new Uint8Array(data)], `${currentClip.file.name.replace(/\.[^.]+$/, "")}-cut.mp4`, { type: "video/mp4" });
+      await validatePreviewFile(file);
+      const id = crypto.randomUUID();
+      const replacement: Clip = { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
+      rememberClips();
+      setClips((items) => items.map((item, index) => index === selected ? replacement : item));
+      setMessage("သတ်မှတ်အပိုင်းကို ဖျက်ထုတ်ပြီး ကျန်အပိုင်းများကို ပြန်ဆက်ပြီးပါပြီ");
+    } catch (error) {
+      setMessage(`Cut Out မအောင်မြင်ပါ။ မူလ clip ကို မပြောင်းလဲထားပါ။ ${error instanceof Error ? error.message : ""}${lastError ? ` ${lastError}` : ""}`);
+    } finally { ffmpeg.terminate(); setBusy(false); }
   }
 
   function splitAtPlayhead() {
@@ -305,6 +387,7 @@ export function LocalEditingStudio() {
       ...currentClip, id: crypto.randomUUID(), sourceId: currentClip.sourceId ?? currentClip.id,
       start: splitTime, end: currentClip.end ?? clipEnd, rangeStart: splitTime, rangeEnd: clipEnd,
     };
+    rememberClips();
     setClips((items) => [...items.slice(0, selected), left, right, ...items.slice(selected + 1)]);
     setSelected(selected + 1);
     setMessage(`Clip ကို ${splitTime.toFixed(2)} စက္ကန့်မှာ နှစ်ပိုင်းဖြတ်ပြီးပါပြီ။ မလိုတဲ့အပိုင်းကို ရွေးပြီး Delete Part ကိုနှိပ်ပါ။`);
@@ -371,11 +454,11 @@ export function LocalEditingStudio() {
       fontRequest.current++;
       if (importedFace.current) document.fonts.delete(importedFace.current);
       importedFace.current = null;
-      setClips([]); setSelected(0); setDuration(0); setSpeed(1);
+      setClips([]); setSelected(0); setClipHistory([]); setDuration(0); setSpeed(1);
       setCaptions([]); setCaptionIndex(0); setFont(null); setFontFamily("Noto Sans Myanmar");
       setMusic(null); setVoice(null); setRatio("16:9"); setResolution("720p"); setFps(30);
       setBrightness(100); setContrast(100); setSaturation(100); setFilter("none"); setTool("cut");
-      setPreviewUrl(""); setTime(0); setMessage("");
+      setPreview(null); setTime(0); setMessage("");
       skipSave.current = true;
       setSaveStatus("Draft ဖျက်ပြီး project အသစ် စတင်ပါပြီ။");
       setDraftState("ready");
@@ -397,11 +480,7 @@ export function LocalEditingStudio() {
     let lastError = "";
     ffmpeg.on("log", ({ message: log }) => { if (/error|invalid|failed/i.test(log)) lastError = log; });
     try {
-      await ffmpeg.load({
-        classWorkerURL: new URL("/ffmpeg/ffmpeg-worker.js", location.origin).href,
-        coreURL: new URL("/ffmpeg/ffmpeg-core-esm.js", location.origin).href,
-        wasmURL: new URL("/ffmpeg/ffmpeg-core.wasm", location.origin).href,
-      });
+      await loadEngine(ffmpeg);
       const selectedClips = extractAudio ? [currentClip] : clips;
       const inputs = selectedClips.map((clip, i) => ({ name: `clip${i}`, data: clip.file }));
       if (!extractAudio && music) inputs.push({ name: "music", data: music });
@@ -534,7 +613,7 @@ export function LocalEditingStudio() {
         <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending} onClick={() => void newProject()}>Clear Draft / New Project</button>
       </header>
       {saveStatus && <p className="editor-draft-status" role="status">{saveStatus}</p>}
-      <div className="editor-layout">
+      <fieldset className="editor-layout" disabled={busy}>
         <nav className="editor-nav" aria-label="Editing tools">
           <div className="editor-nav-title">EDITING TOOLS</div>
           {tools.map(({ id, name, icon: Icon }) => (
@@ -549,9 +628,9 @@ export function LocalEditingStudio() {
               <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change video" : "Choose video"}<input type="file" accept="video/*,.mkv" onChange={(event) => { addClips(event.target.files, true); event.target.value = ""; }} /></label>
             </div>
             <div className="editor-preview">
-              {previewUrl && currentClip ? (
+              {preview && currentClip && preview.id === currentClip.id ? (
                 <>
-                  <video ref={videoRef} key={currentClip.id} src={previewUrl} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => {
+                  <video ref={videoRef} key={currentClip.id} src={preview.url} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => {
                     const length = event.currentTarget.duration;
                     if (Number.isFinite(length)) {
                       setDuration(length);
@@ -599,7 +678,7 @@ export function LocalEditingStudio() {
                 </>
               ) : <div className="editor-empty"><Film size={34} /><strong>သင့် video ကို ရွေးပါ</strong><small>Video ဖိုင်များကို ဒီစက်ပေါ်မှာပဲ တည်းဖြတ်ပါတယ်။</small></div>}
             </div>
-            {currentClip && <div className="editor-file">{currentClip.file.name} <span>{duration ? `${duration.toFixed(1)} sec` : ""}</span></div>}
+            {currentClip && <div className="editor-file">{currentClip.file.name} <span>{duration ? `${duration.toFixed(2)} sec` : ""}</span></div>}
             {tool === "cut" && currentClip && duration > 0 && <div className="editor-trim-range">
               <div className="editor-trim-range-label"><strong>Selected range</strong><span>{validRange ? `${rangeFrom.toFixed(2)}–${rangeTo.toFixed(2)} sec` : "Start / End အချိန် မှန်ကန်စွာ ရွေးပါ"}</span></div>
               <div className="editor-trim-track" role="img" aria-label={validRange ? `Selected range ${rangeFrom.toFixed(2)} to ${rangeTo.toFixed(2)} seconds of ${duration.toFixed(2)} seconds` : "No valid range selected"}>
@@ -617,8 +696,8 @@ export function LocalEditingStudio() {
               <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>
                 <label>End (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimEndText} onChange={(event) => setTrimEndText(event.target.value)} /></label>
                 <label>Speed<select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={1.5}>1.5×</option><option value={2}>2×</option></select></label></div>
-              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={cutOutRange}>Cut Out Range (သတ်မှတ်အပိုင်း ဖြတ်ထုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
-              <p className="editor-hint">Apply Trim ပြီးမှ Preview နှင့် Export တွင် အသုံးပြုပါမည်။ Split Clip သည် လက်ရှိ playback နေရာတွင် ခွဲပြီး Delete Part သည် ရွေးထားသောအပိုင်းကို ဖယ်ရှားပါမည်။ Speed သည် video အားလုံးအတွက် ဖြစ်သည်။</p>
+              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration || recording || recordingPending} onClick={() => void cutOutRange()}>Cut Out Range (သတ်မှတ်အပိုင်း ဖြတ်ထုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!clipHistory.length} onClick={undoClipEdit}>Undo (နောက်ပြန်ဆုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
+              <p className="editor-hint">Apply Trim ပြီးမှ Preview နှင့် Export တွင် အသုံးပြုပါမည်။ Undo သည် ဤ tab ဖွင့်ထားစဉ် clip ပြင်ဆင်မှုများကို တစ်ဆင့်ချင်း ပြန်ဆုတ်ပါမည်။ Split Clip သည် လက်ရှိ playback နေရာတွင် ခွဲပြီး Delete Part သည် ရွေးထားသောအပိုင်းကို ဖယ်ရှားပါမည်။ Speed သည် video အားလုံးအတွက် ဖြစ်သည်။</p>
             </div>}
             {tool === "merge" && <div className="editor-fields">
               <p>Video များထည့်ပြီး အပေါ်/အောက် ရွှေ့ကာ အစီအစဉ်ပြောင်းပါ။</p>
@@ -659,7 +738,7 @@ export function LocalEditingStudio() {
             {message && <p className="editor-message" role="status">{message}</p>}
           </section>
         </div>
-      </div>
+      </fieldset>
     </main>
   );
 }
