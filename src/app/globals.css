@@ -60,7 +60,9 @@ body {
 .editor-preview video { width: 100%; height: 100%; object-fit: contain; }
 .editor-empty { color: #b6c8c3; display: grid; justify-items: center; gap: 8px; padding: 18px; text-align: center; }
 .editor-empty small { font-size: 11px; }
-.editor-overlay { position: absolute; transform: translate(-50%, -50%); pointer-events: none; text-align: center; white-space: pre-wrap; text-shadow: -1px -1px 2px #000, 1px 1px 3px #000; max-width: 95%; overflow-wrap: anywhere; }
+.editor-overlay { position: absolute; box-sizing: border-box; transform: translate(-50%, -50%); pointer-events: none; text-align: center; white-space: pre-wrap; max-width: 98%; overflow-wrap: anywhere; line-height: 1.3; }
+.editor-overlay--shake-pop { animation: editor-caption-pop .45s ease-out both; }
+@keyframes editor-caption-pop { 0% { transform: translate(-50%, -50%) scale(.8) rotate(-2deg); } 45% { transform: translate(-50%, -50%) scale(1.12) rotate(2deg); } 70% { transform: translate(-50%, -50%) scale(.96) rotate(-1deg); } 100% { transform: translate(-50%, -50%) scale(1) rotate(0); } }
 .editor-file { color: #69827b; font-size: 11px; overflow-wrap: anywhere; margin-top: 12px; display: flex; justify-content: space-between; gap: 8px; }
 .editor-fields { display: grid; gap: 16px; font-size: 13px; }
 .editor-fields p { color: #718881; margin: 0; line-height: 1.6; }
@@ -75,6 +77,11 @@ body {
 .editor-primary { border: 0; color: white; background: #267c63; }
 .editor-primary:disabled, .editor-secondary:disabled { opacity: .5; cursor: not-allowed; }
 .editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.editor-style-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; }
+.editor-style-options > label { min-width: 0; }
+.editor-style-options > .editor-checkbox { display: inline-flex !important; grid-auto-flow: column; align-items: center; gap: 6px !important; }
+.editor-style-options input[type="checkbox"] { width: 16px !important; height: 16px; min-height: 16px !important; margin: 0; padding: 0 !important; border: 0 !important; background: transparent !important; accent-color: #328770; }
+.editor-style-options input[type="color"] { width: 42px !important; min-height: 32px !important; padding: 3px !important; }
 .editor-hint { font-size: 11px; }
 .editor-message { margin: 18px 0 0; padding: 11px; border-radius: 8px; background: #edf6f2; color: #385e52; font-size: 12px; overflow-wrap: anywhere; }
 .editor-clip-list { list-style: none; display: grid; gap: 7px; margin: 0; padding: 0; }

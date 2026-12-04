@@ -1,5 +1,10 @@
-export type Clip = { id: string; file: File; start: number; end: number | null };
-export type Caption = { id: string; text: string; start: number; end: number; size: number; color: string; x: number; y: number };
+export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null };
+export type CaptionPreset = "custom" | "white-outline" | "yellow-outline" | "black-box" | "shake-pop";
+export type Caption = {
+  id: string; text: string; start: number; end: number; size: number; color: string; x: number; y: number;
+  width: number; outline: boolean; outlineColor: string; outlineWidth: number; shadow: boolean;
+  background: boolean; backgroundColor: string; backgroundOpacity: number; preset: CaptionPreset;
+};
 export type Ratio = "16:9" | "9:16" | "1:1" | "4:5";
 export type Resolution = "720p" | "1080p" | "4K";
 export type Filter = "none" | "warm" | "cool" | "mono" | "vivid";
@@ -48,14 +53,27 @@ function validStoredProject(value: unknown): value is StoredProject {
     if (!item || typeof item !== "object") return false;
     const clip = item as Record<string, unknown>;
     if (typeof clip.id !== "string" || ids.has(clip.id) || !info(clip.file) || !number(clip.start) || (clip.end !== null && !number(clip.end))) return false;
+    if (clip.sourceId !== undefined && typeof clip.sourceId !== "string") return false;
+    if (clip.rangeStart !== undefined && !number(clip.rangeStart)) return false;
+    if (clip.rangeEnd !== undefined && clip.rangeEnd !== null && !number(clip.rangeEnd)) return false;
     ids.add(clip.id);
     return true;
   });
   const validCaptions = captions.every((item) => {
     if (!item || typeof item !== "object") return false;
     const caption = item as Record<string, unknown>;
+    const preset = caption.preset;
     return typeof caption.id === "string" && typeof caption.text === "string" && typeof caption.color === "string" &&
-      [caption.start, caption.end, caption.size, caption.x, caption.y].every(number);
+      [caption.start, caption.end, caption.size, caption.x, caption.y].every(number) &&
+      (caption.width === undefined || number(caption.width)) &&
+      (caption.outline === undefined || typeof caption.outline === "boolean") &&
+      (caption.outlineColor === undefined || typeof caption.outlineColor === "string") &&
+      (caption.outlineWidth === undefined || number(caption.outlineWidth)) &&
+      (caption.shadow === undefined || typeof caption.shadow === "boolean") &&
+      (caption.background === undefined || typeof caption.background === "boolean") &&
+      (caption.backgroundColor === undefined || typeof caption.backgroundColor === "string") &&
+      (caption.backgroundOpacity === undefined || number(caption.backgroundOpacity)) &&
+      (preset === undefined || ["custom", "white-outline", "yellow-outline", "black-box", "shake-pop"].includes(String(preset)));
   });
   const selected = project.selected;
   const captionIndex = project.captionIndex;
@@ -71,9 +89,9 @@ function validStoredProject(value: unknown): value is StoredProject {
 }
 
 const fileInfo = (file: File): FileInfo => ({ name: file.name, type: file.type, lastModified: file.lastModified });
-const mediaFor = (project: EditorProject) => {
+export const mediaFor = (project: EditorProject) => {
   const media = new Map<string, Blob>();
-  for (const clip of project.clips) media.set(`clip:${clip.id}`, clip.file);
+  for (const clip of project.clips) media.set(`clip:${clip.sourceId ?? clip.id}`, clip.file);
   if (project.font) media.set("font", project.font);
   if (project.music) media.set("music", project.music);
   if (project.voice) media.set("voice", project.voice);
@@ -129,7 +147,7 @@ export async function loadDraft(): Promise<EditorProject | File | null> {
     }
     if (!validStoredProject(stored)) throw new Error("Unsupported or damaged project draft.");
     const media = tx.objectStore("project-media");
-    const keys = [...stored.clips.map((clip) => `clip:${clip.id}`), ...(stored.font ? ["font"] : []), ...(stored.music ? ["music"] : []), ...(stored.voice ? ["voice"] : [])];
+    const keys = [...new Set([...stored.clips.map((clip) => `clip:${clip.sourceId ?? clip.id}`), ...(stored.font ? ["font"] : []), ...(stored.music ? ["music"] : []), ...(stored.voice ? ["voice"] : [])])];
     const values = await Promise.all(keys.map((key) => requestValue(media.get(key)) as Promise<Blob | undefined>));
     const blobs = new Map(keys.map((key, index) => [key, values[index]]));
     const requireBlob = (key: string) => {
@@ -140,7 +158,17 @@ export async function loadDraft(): Promise<EditorProject | File | null> {
     const restoreFile = (key: string, info: FileInfo) => new File([requireBlob(key)], info.name, { type: info.type, lastModified: info.lastModified });
     return {
       ...stored,
-      clips: stored.clips.map((clip) => ({ ...clip, file: restoreFile(`clip:${clip.id}`, clip.file) })),
+      clips: stored.clips.map((clip) => ({
+        ...clip, sourceId: clip.sourceId ?? clip.id, rangeStart: clip.rangeStart ?? 0,
+        rangeEnd: clip.rangeEnd ?? null, file: restoreFile(`clip:${clip.sourceId ?? clip.id}`, clip.file),
+      })),
+      captions: stored.captions.map((item) => ({
+        id: item.id, text: item.text, start: item.start, end: item.end, size: item.size, color: item.color, x: item.x, y: item.y,
+        width: item.width ?? 90, outline: item.outline ?? true, outlineColor: item.outlineColor ?? "#000000",
+        outlineWidth: item.outlineWidth ?? 3, shadow: item.shadow ?? true, background: item.background ?? false,
+        backgroundColor: item.backgroundColor ?? "#000000", backgroundOpacity: item.backgroundOpacity ?? 70,
+        preset: item.preset ?? "white-outline",
+      })),
       font: stored.font ? restoreFile("font", stored.font) : null,
       music: stored.music ? restoreFile("music", stored.music) : null,
       voice: stored.voice ? requireBlob("voice") : null,
@@ -182,5 +210,3 @@ export async function clearDraft(): Promise<void> {
     await done;
   } finally { db.close(); }
 }
-
-export { mediaFor };

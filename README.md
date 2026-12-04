@@ -21,6 +21,8 @@ Video inputs are accessed locally through Blob URLs and FFmpeg's WORKERFS; the e
 
 The project auto-saves in this browser's IndexedDB: clip files and order, per-clip trim, speed, captions, imported font, music, voice recording, and export/adjustment settings. An older single-video draft is migrated on the first successful save. Use **Clear Draft / New Project** to delete the saved project and its media after confirmation. Use one editor tab at a time; tabs share the same draft and can overwrite each other's changes. The save status reports storage errors; wait for confirmation before closing the page. Browser storage quotas, private browsing, and browser eviction can prevent saving or remove drafts, so keep copies of original files.
 
+In **Cut & Trim**, set start/end and press **Apply Trim** to preview and export only that range. Pause playback at a point inside a clip and press **Split Clip** to create two editable parts; select an unwanted part and press **Delete Part**. In **Text & Fonts**, choose a preset or customize text width, outline, shadow, and background. The same layout and styles are rendered into the exported video. Burmese captions wrap by grapheme boundaries to fit the selected text width.
+
 ## Deploy the legacy backend to Render
 
 The current editor does not use this backend or expose its AI/cloud tools. The following instructions apply only to independent use of the legacy API.

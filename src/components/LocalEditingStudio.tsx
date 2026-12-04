@@ -12,7 +12,32 @@ type Tool = "cut" | "merge" | "text" | "audio" | "export";
 type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }[] };
 
 function newCaption(): Caption {
-  return { id: crypto.randomUUID(), text: "", start: 0, end: 3, size: 48, color: "#ffffff", x: 50, y: 80 };
+  return {
+    id: crypto.randomUUID(), text: "", start: 0, end: 3, size: 48, color: "#ffffff", x: 50, y: 80,
+    width: 90, outline: true, outlineColor: "#000000", outlineWidth: 3, shadow: true,
+    background: false, backgroundColor: "#000000", backgroundOpacity: 70, preset: "white-outline",
+  };
+}
+
+function wrapCaptionText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  for (const rawLine of text.split("\n")) {
+    let line = "";
+    const graphemes = typeof Intl.Segmenter === "undefined"
+      ? Array.from(rawLine)
+      : Array.from(new Intl.Segmenter("my", { granularity: "grapheme" }).segment(rawLine), ({ segment }) => segment);
+    for (const segment of graphemes) {
+      const next = line + segment;
+      if (line && ctx.measureText(next).width > maxWidth) {
+        lines.push(line.trimEnd());
+        line = segment.trimStart();
+      } else {
+        line = next;
+      }
+    }
+    lines.push(line);
+  }
+  return lines.length ? lines : [""];
 }
 
 const tools = [
@@ -61,6 +86,8 @@ export function LocalEditingStudio() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [selected, setSelected] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [trimStartText, setTrimStartText] = useState("0");
+  const [trimEndText, setTrimEndText] = useState("");
   const [speed, setSpeed] = useState(1);
   const [captions, setCaptions] = useState<Caption[]>([]);
   const [captionIndex, setCaptionIndex] = useState(0);
@@ -90,14 +117,11 @@ export function LocalEditingStudio() {
   const skipSave = useRef(false);
   const importedFace = useRef<FontFace | null>(null);
   const fontRequest = useRef(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const currentClip = clips[selected];
   const start = currentClip?.start ?? 0;
-  const end = currentClip?.end ?? 0;
+  const end = currentClip?.end ?? duration;
   const caption = captions[captionIndex];
-
-  function updateTrim(update: Partial<Pick<Clip, "start" | "end">>) {
-    setClips((items) => items.map((item, index) => index === selected ? { ...item, ...update } : item));
-  }
 
   function updateCaption(update: Partial<Caption>) {
     setCaptions((existing) => existing.map((item, index) => index === captionIndex ? { ...item, ...update } : item));
@@ -108,7 +132,8 @@ export function LocalEditingStudio() {
     loadDraft().then(async (project) => {
       if (!active) return;
       if (project instanceof File) {
-        setClips([{ id: crypto.randomUUID(), file: project, start: 0, end: null }]);
+        const id = crypto.randomUUID();
+        setClips([{ id, sourceId: id, file: project, start: 0, end: null, rangeStart: 0, rangeEnd: null }]);
       } else if (project) {
         savedMedia.current = mediaFor(project);
         setClips(project.clips); setSelected(project.selected); setSpeed(project.speed);
@@ -155,9 +180,13 @@ export function LocalEditingStudio() {
   useEffect(() => {
     if (!currentClip?.file) return;
     const url = URL.createObjectURL(currentClip.file);
-    const timer = window.setTimeout(() => { setPreviewUrl(url); setDuration(0); setTime(0); }, 0);
+    const timer = window.setTimeout(() => {
+      setPreviewUrl(url); setDuration(0); setTime(currentClip.start);
+      setTrimStartText(String(currentClip.start));
+      setTrimEndText(currentClip.end === null ? "" : String(currentClip.end));
+    }, 0);
     return () => { window.clearTimeout(timer); URL.revokeObjectURL(url); };
-  }, [currentClip?.id, currentClip?.file]);
+  }, [currentClip?.id, currentClip?.file, currentClip?.start, currentClip?.end]);
 
   useEffect(() => () => {
     if (recorder.current?.state === "recording") recorder.current.stop();
@@ -165,7 +194,10 @@ export function LocalEditingStudio() {
 
   function addClips(files: FileList | null, replace: boolean) {
     if (!files?.length) return;
-    const next = Array.from(files).map((file) => ({ id: crypto.randomUUID(), file, start: 0, end: null }));
+    const next = Array.from(files).map((file) => {
+      const id = crypto.randomUUID();
+      return { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
+    });
     setClips((existing) => replace ? next : [...existing, ...next]);
     if (replace) {
       setSelected(0);
@@ -180,6 +212,65 @@ export function LocalEditingStudio() {
     [next[index], next[target]] = [next[target], next[index]];
     setClips(next);
     setSelected(selected === index ? target : selected === target ? index : selected);
+  }
+
+  function removeClip(index: number) {
+    setClips((items) => items.filter((_, clipIndex) => clipIndex !== index));
+    setSelected((current) => Math.max(0, current > index ? current - 1 : current === index ? Math.min(index, clips.length - 2) : current));
+  }
+
+  function applyTrim() {
+    if (!currentClip || !Number.isFinite(duration) || duration <= 0) {
+      setMessage("Video ကြာချိန်ကို မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။");
+      return;
+    }
+    const from = Number(trimStartText);
+    const to = Number(trimEndText);
+    const clipStart = currentClip.rangeStart ?? 0;
+    const clipEnd = Math.min(currentClip.rangeEnd ?? duration, duration);
+    if (!trimStartText.trim() || !trimEndText.trim() || !Number.isFinite(from) || !Number.isFinite(to) ||
+      from < clipStart || to > clipEnd || from >= to || to - from < 0.05) {
+      setMessage(`Trim အချိန်ကို ${clipStart.toFixed(2)}–${clipEnd.toFixed(2)} စက္ကန့်အတွင်း အနည်းဆုံး 0.05 စက္ကန့် ရွေးပါ။`);
+      return;
+    }
+    setClips((items) => items.map((item, index) => index === selected ? { ...item, start: from, end: to } : item));
+    if (videoRef.current) {
+      videoRef.current.currentTime = from;
+      setTime(from);
+    }
+    setMessage("Trim ဖြတ်တောက်ပြီးပါပြီ။ Preview နှင့် export တွင် အသုံးပြုထားပါပြီ။");
+  }
+
+  function splitAtPlayhead() {
+    if (!currentClip || !Number.isFinite(time)) return;
+    const clipEnd = currentClip.end ?? duration;
+    const splitTime = time;
+    if (splitTime <= currentClip.start + 0.05 || splitTime >= clipEnd - 0.05) {
+      setMessage("Clip အတွင်းပိုင်းရှိ နေရာတွင် playback ကိုရပ်ပြီး Split ကိုနှိပ်ပါ။");
+      return;
+    }
+    const left = {
+      ...currentClip, id: crypto.randomUUID(), sourceId: currentClip.sourceId ?? currentClip.id,
+      start: currentClip.start, end: splitTime, rangeStart: currentClip.start, rangeEnd: splitTime,
+    };
+    const right = {
+      ...currentClip, id: crypto.randomUUID(), sourceId: currentClip.sourceId ?? currentClip.id,
+      start: splitTime, end: currentClip.end ?? clipEnd, rangeStart: splitTime, rangeEnd: clipEnd,
+    };
+    setClips((items) => [...items.slice(0, selected), left, right, ...items.slice(selected + 1)]);
+    setSelected(selected + 1);
+    setMessage(`Clip ကို ${splitTime.toFixed(2)} စက္ကန့်မှာ နှစ်ပိုင်းဖြတ်ပြီးပါပြီ။ မလိုတဲ့အပိုင်းကို ရွေးပြီး Delete Part ကိုနှိပ်ပါ။`);
+  }
+
+  function setCaptionPreset(preset: Caption["preset"]) {
+    const styles: Record<Caption["preset"], Partial<Caption>> = {
+      custom: { preset },
+      "white-outline": { preset, color: "#ffffff", outline: true, outlineColor: "#000000", outlineWidth: 3, shadow: true, background: false },
+      "yellow-outline": { preset, color: "#ffeb3b", outline: true, outlineColor: "#000000", outlineWidth: 3, shadow: true, background: false },
+      "black-box": { preset, color: "#ffffff", outline: false, shadow: false, background: true, backgroundColor: "#000000", backgroundOpacity: 78 },
+      "shake-pop": { preset, color: "#ffffff", outline: true, outlineColor: "#000000", outlineWidth: 4, shadow: true, background: false },
+    };
+    updateCaption(styles[preset]);
   }
 
   async function importFont(file?: File) {
@@ -310,26 +401,57 @@ export function LocalEditingStudio() {
         for (const [index, item] of captions.entries()) {
           if (!item.text.trim()) continue;
           if (item.end <= item.start) throw new Error("စာတန်း အဆုံးချိန်ကို စတင်ချိန်ထက် ပိုထားပါ။");
-          await document.fonts.load(`${item.size}px "${fontFamily}"`, item.text);
+          const fontSize = Math.max(12, Math.round(item.size * height / 720));
+          await document.fonts.load(`${fontSize}px "${fontFamily}"`, item.text);
           const canvas = document.createElement("canvas");
-          canvas.width = width; canvas.height = height;
+          canvas.width = Math.max(1, Math.round(width * item.width / 100));
           const ctx = canvas.getContext("2d");
           if (!ctx) throw new Error("Text rendering မရပါ။");
-          ctx.font = `${Math.max(12, Math.round(item.size * height / 720))}px "${fontFamily}"`;
+          ctx.font = `${fontSize}px "${fontFamily}"`;
+          const lines = wrapCaptionText(ctx, item.text, canvas.width - 12);
+          const lineHeight = fontSize * 1.35;
+          const padding = item.background ? Math.max(8, fontSize * 0.28) : 0;
+          canvas.height = Math.ceil(lines.length * lineHeight + padding * 2);
+          ctx.font = `${fontSize}px "${fontFamily}"`;
           ctx.textAlign = "center"; ctx.textBaseline = "middle";
-          ctx.fillStyle = item.color; ctx.strokeStyle = "#000000"; ctx.lineWidth = Math.max(2, height / 240);
-          const lines = item.text.split("\n");
-          lines.forEach((line, i) => {
-            const y = height * item.y / 100 + (i - (lines.length - 1) / 2) * item.size * height / 720 * 1.4;
-            ctx.strokeText(line, width * item.x / 100, y, width * 0.95);
-            ctx.fillText(line, width * item.x / 100, y, width * 0.95);
+          const textX = canvas.width / 2;
+          const textTop = padding + (canvas.height - padding * 2 - lines.length * lineHeight) / 2 + lineHeight / 2;
+          if (item.background) {
+            const boxWidth = Math.min(canvas.width, Math.max(...lines.map((line) => ctx.measureText(line).width)) + padding * 2);
+            ctx.fillStyle = item.backgroundColor;
+            ctx.globalAlpha = item.backgroundOpacity / 100;
+            ctx.fillRect(textX - boxWidth / 2, 0, boxWidth, canvas.height);
+            ctx.globalAlpha = 1;
+          }
+          ctx.fillStyle = item.color;
+          ctx.strokeStyle = item.outlineColor;
+          ctx.lineWidth = Math.max(1, item.outlineWidth * height / 720);
+          ctx.lineJoin = "round";
+          ctx.shadowColor = item.shadow ? "rgba(0,0,0,.8)" : "transparent";
+          ctx.shadowBlur = item.shadow ? Math.max(2, fontSize * 0.12) : 0;
+          ctx.shadowOffsetY = item.shadow ? Math.max(1, fontSize * 0.06) : 0;
+          lines.forEach((line, lineIndex) => {
+            const y = textTop + lineIndex * lineHeight;
+            if (item.outline) ctx.strokeText(line, textX, y);
+            ctx.fillText(line, textX, y);
           });
           const image = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Text image မပြုလုပ်နိုင်ပါ။")), "image/png"));
           const path = `overlay${index}.png`;
           await ffmpeg.writeFile(path, await fetchFile(image));
           args.push("-loop", "1", "-i", path);
           const output = `[textv${index}]`;
-          filters.push(`${videoOutput}[${nextInput++}:v]overlay=0:0:shortest=1:enable='between(t,${item.start},${item.end})'${output}`);
+          const textLayer = `[${nextInput++}:v]`;
+          let positionedLayer = textLayer;
+          if (item.preset === "shake-pop") {
+            const scaled = `[caption${index}]`;
+            const pop = `1+0.12*exp(-8*max(0,t-${item.start}))`;
+            filters.push(`${textLayer}scale=w='iw*(${pop})':h='ih*(${pop})':eval=frame${scaled}`);
+            positionedLayer = scaled;
+          }
+          const x = item.preset === "shake-pop"
+            ? `(W-w)*${item.x / 100}+sin(t*60)*8`
+            : `(W-w)*${item.x / 100}`;
+          filters.push(`${videoOutput}${positionedLayer}overlay=x='${x}':y='(H-h)*${item.y / 100}':shortest=1:enable='between(t,${item.start},${item.end})'${output}`);
           videoOutput = output;
         }
         const extra = [musicIndex, voiceIndex].filter((i) => i >= 0);
@@ -381,8 +503,43 @@ export function LocalEditingStudio() {
             <div className="editor-preview">
               {previewUrl && currentClip ? (
                 <>
-                  <video key={currentClip.id} src={previewUrl} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => { const length = event.currentTarget.duration; if (Number.isFinite(length)) { setDuration(length); if (currentClip.end === null) updateTrim({ end: length }); } }} onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />
-                  {captions.filter((item) => item.text.trim() && time >= item.start && time <= item.end).map((item) => <span key={item.id} className="editor-overlay" style={{ left: `${item.x}%`, top: `${item.y}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px` }}>{item.text}</span>)}
+                  <video ref={videoRef} key={currentClip.id} src={previewUrl} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => {
+                    const length = event.currentTarget.duration;
+                    if (Number.isFinite(length)) {
+                      setDuration(length);
+                      if (currentClip.end === null) setTrimEndText(length.toFixed(3));
+                      else if (currentClip.end - currentClip.start < 0.05) {
+                        const restoredEnd = Math.min(currentClip.rangeEnd ?? length, length);
+                        if (restoredEnd - currentClip.start >= 0.05) {
+                          setClips((items) => items.map((item, index) => index === selected ? { ...item, end: restoredEnd } : item));
+                          setTrimEndText(restoredEnd.toFixed(3));
+                          setMessage("End trim တန်ဖိုးက အလွန်တိုနေလို့ အသုံးပြုနိုင်သော clip အဆုံးသို့ ပြန်ပြင်ထားပါသည်။");
+                        }
+                      }
+                      if (currentClip.start > 0) event.currentTarget.currentTime = currentClip.start;
+                    }
+                  }} onTimeUpdate={(event) => {
+                    const video = event.currentTarget;
+                    const clipEnd = currentClip.end ?? duration;
+                    if (currentClip.end !== null && video.currentTime >= clipEnd) {
+                      video.pause();
+                      video.currentTime = clipEnd;
+                    }
+                    if (video.currentTime < currentClip.start) video.currentTime = currentClip.start;
+                    setTime(video.currentTime);
+                  }} onSeeked={(event) => {
+                    const video = event.currentTarget;
+                    const clipEnd = currentClip.end ?? duration;
+                    if (video.currentTime < currentClip.start) video.currentTime = currentClip.start;
+                    else if (currentClip.end !== null && video.currentTime > clipEnd) video.currentTime = clipEnd;
+                  }} />
+                  {captions.filter((item) => item.text.trim() && time >= item.start && time <= item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
+                    left: `${item.x}%`, top: `${item.y}%`, width: `${item.width}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px`,
+                    WebkitTextStroke: item.outline ? `${Math.max(1, item.outlineWidth / 2)}px ${item.outlineColor}` : "0 transparent",
+                    textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
+                    backgroundColor: item.background ? `${item.backgroundColor}${Math.round(item.backgroundOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent",
+                    padding: item.background ? "0.2em 0.35em" : 0,
+                  }}>{item.text}</span>)}
                 </>
               ) : <div className="editor-empty"><Film size={34} /><strong>သင့် video ကို ရွေးပါ</strong><small>Video ဖိုင်များကို ဒီစက်ပေါ်မှာပဲ တည်းဖြတ်ပါတယ်။</small></div>}
             </div>
@@ -392,15 +549,16 @@ export function LocalEditingStudio() {
             <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">OFFLINE</span></div>
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
-              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min="0" max={duration} step="0.1" value={start} onChange={(event) => updateTrim({ start: Number(event.target.value) })} /></label>
-                <label>End (seconds)<input type="number" min="0" max={duration} step="0.1" value={end} onChange={(event) => updateTrim({ end: Number(event.target.value) })} /></label>
+              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => setTrimStartText(event.target.value)} /></label>
+                <label>End (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimEndText} onChange={(event) => setTrimEndText(event.target.value)} /></label>
                 <label>Speed<select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={1.5}>1.5×</option><option value={2}>2×</option></select></label></div>
-              <p className="editor-hint">Trim သည် ရွေးထားသော clip အတွက် ဖြစ်ပြီး clip တစ်ခုစီ၏ trim ကို သိမ်းထားပါမည်။ Speed သည် video အားလုံးအတွက် ဖြစ်သည်။</p>
+              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
+              <p className="editor-hint">Apply Trim ပြီးမှ Preview နှင့် Export တွင် အသုံးပြုပါမည်။ Split Clip သည် လက်ရှိ playback နေရာတွင် ခွဲပြီး Delete Part သည် ရွေးထားသောအပိုင်းကို ဖယ်ရှားပါမည်။ Speed သည် video အားလုံးအတွက် ဖြစ်သည်။</p>
             </div>}
             {tool === "merge" && <div className="editor-fields">
               <p>Video များထည့်ပြီး အပေါ်/အောက် ရွှေ့ကာ အစီအစဉ်ပြောင်းပါ။</p>
               <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,.mkv" multiple onChange={(event) => { addClips(event.target.files, false); event.target.value = ""; }} /></label>
-              <ol className="editor-clip-list">{clips.map((clip, index) => <li key={clip.id}><button className="editor-clip-select" type="button" onClick={() => setSelected(index)} aria-pressed={selected === index}>{index + 1}. {clip.file.name}</button><button type="button" onClick={() => moveClip(index, -1)} disabled={index === 0} aria-label={`Move ${clip.file.name} up`}><ChevronUp size={18} /></button><button type="button" onClick={() => moveClip(index, 1)} disabled={index === clips.length - 1} aria-label={`Move ${clip.file.name} down`}><ChevronDown size={18} /></button><button type="button" onClick={() => { setClips(clips.filter((_, i) => i !== index)); setSelected(Math.max(0, selected > index ? selected - 1 : selected === index ? 0 : selected)); }} aria-label={`Remove ${clip.file.name}`}><X size={18} /></button></li>)}</ol>
+              <ol className="editor-clip-list">{clips.map((clip, index) => <li key={clip.id}><button className="editor-clip-select" type="button" onClick={() => setSelected(index)} aria-pressed={selected === index}>{index + 1}. {clip.file.name} ({clip.start.toFixed(2)}–{clip.end === null ? "full" : clip.end.toFixed(2)}s)</button><button type="button" onClick={() => moveClip(index, -1)} disabled={index === 0} aria-label={`Move ${clip.file.name} up`}><ChevronUp size={18} /></button><button type="button" onClick={() => moveClip(index, 1)} disabled={index === clips.length - 1} aria-label={`Move ${clip.file.name} down`}><ChevronDown size={18} /></button><button type="button" onClick={() => removeClip(index)} aria-label={`Remove ${clip.file.name}`}><X size={18} /></button></li>)}</ol>
               <p className="editor-hint">Export လုပ်ချိန်တွင် clip အားလုံးကို ဤအစီအစဉ်အတိုင်း ဆက်ပါမယ်။</p>
               <p className="editor-hint">Project နှင့် video ဖိုင်အားလုံးကို ဤ browser တွင် auto-save လုပ်ပါမည်။</p>
             </div>}
@@ -410,7 +568,10 @@ export function LocalEditingStudio() {
               <button type="button" className="editor-secondary" onClick={() => { setCaptions((items) => [...items, newCaption()]); setCaptionIndex(captions.length); }}>Add subtitle</button>
               {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <li key={item.id}><button className="editor-clip-select" type="button" aria-pressed={captionIndex === index} onClick={() => setCaptionIndex(index)}>{index + 1}. {item.text || "Subtitle"}</button><button type="button" aria-label={`Remove subtitle ${index + 1}`} onClick={() => { setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }}><X size={18} /></button></li>)}</ol>}
               {caption && <><label>စာတန်း<textarea value={caption.text} onChange={(event) => updateCaption({ text: event.target.value })} placeholder="မြန်မာစာတန်းကို ဒီမှာရေးပါ" rows={3} /></label>
-              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min="0" step="0.1" value={caption.start} onChange={(event) => updateCaption({ start: Number(event.target.value) })} /></label><label>End (seconds)<input type="number" min="0" step="0.1" value={caption.end} onChange={(event) => updateCaption({ end: Number(event.target.value) })} /></label><label>Color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="18" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value) })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value) })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value) })} /></label></div></>}
+              <label>Text style preset<select value={caption.preset} onChange={(event) => setCaptionPreset(event.target.value as Caption["preset"])}><option value="custom">Custom</option><option value="white-outline">White + black outline</option><option value="yellow-outline">Yellow + black outline</option><option value="black-box">Black box + white text</option><option value="shake-pop">Shake / Pop</option></select></label>
+              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min="0" step="0.1" value={caption.start} onChange={(event) => updateCaption({ start: Number(event.target.value) })} /></label><label>End (seconds)<input type="number" min="0" step="0.1" value={caption.end} onChange={(event) => updateCaption({ end: Number(event.target.value) })} /></label><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="18" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
+              <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.outline} onChange={(event) => updateCaption({ outline: event.target.checked, preset: "custom" })} /> Outline / stroke</label>{caption.outline && <><label>Outline color<input type="color" value={caption.outlineColor} onChange={(event) => updateCaption({ outlineColor: event.target.value, preset: "custom" })} /></label><label>Outline width <strong>{caption.outlineWidth}px</strong><input type="range" min="1" max="10" value={caption.outlineWidth} onChange={(event) => updateCaption({ outlineWidth: Number(event.target.value), preset: "custom" })} /></label></>}</div>
+              <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.shadow} onChange={(event) => updateCaption({ shadow: event.target.checked, preset: "custom" })} /> Drop shadow</label><label className="editor-checkbox"><input type="checkbox" checked={caption.background} onChange={(event) => updateCaption({ background: event.target.checked, preset: "custom" })} /> Text background box</label>{caption.background && <><label>Box color<input type="color" value={caption.backgroundColor} onChange={(event) => updateCaption({ backgroundColor: event.target.value, preset: "custom" })} /></label><label>Box opacity <strong>{caption.backgroundOpacity}%</strong><input type="range" min="10" max="100" value={caption.backgroundOpacity} onChange={(event) => updateCaption({ backgroundOpacity: Number(event.target.value), preset: "custom" })} /></label></>}</div></>}
               <label className="editor-upload"><Upload size={15} /> Import font (.ttf / .otf)<input type="file" accept=".ttf,.otf" onChange={(event) => void importFont(event.target.files?.[0])} /></label>{font && <small>{font.name}</small>}
             </div>}
             {tool === "audio" && <div className="editor-fields">
