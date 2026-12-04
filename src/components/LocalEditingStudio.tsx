@@ -14,9 +14,13 @@ type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }
 function newCaption(): Caption {
   return {
     id: crypto.randomUUID(), text: "", start: 0, end: 3, size: 48, color: "#ffffff", x: 50, y: 80,
-    width: 90, outline: true, outlineColor: "#000000", outlineWidth: 3, shadow: true,
+    width: 90, outline: true, outlineColor: "#000000", outlineWidth: 2, shadow: true,
     background: false, backgroundColor: "#000000", backgroundOpacity: 70, preset: "white-outline",
   };
+}
+
+function outlineWidthForFont(size: number, outlineWidth: number, renderedSize: number): number {
+  return Math.min(outlineWidth, size * 0.1) * renderedSize / size;
 }
 
 function wrapCaptionText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -396,10 +400,10 @@ export function LocalEditingStudio() {
   function setCaptionPreset(preset: Caption["preset"]) {
     const styles: Record<Caption["preset"], Partial<Caption>> = {
       custom: { preset },
-      "white-outline": { preset, color: "#ffffff", outline: true, outlineColor: "#000000", outlineWidth: 3, shadow: true, background: false },
-      "yellow-outline": { preset, color: "#ffeb3b", outline: true, outlineColor: "#000000", outlineWidth: 3, shadow: true, background: false },
+      "white-outline": { preset, color: "#ffffff", outline: true, outlineColor: "#000000", outlineWidth: 2, shadow: true, background: false },
+      "yellow-outline": { preset, color: "#ffeb3b", outline: true, outlineColor: "#000000", outlineWidth: 2, shadow: true, background: false },
       "black-box": { preset, color: "#ffffff", outline: false, shadow: false, background: true, backgroundColor: "#000000", backgroundOpacity: 78 },
-      "shake-pop": { preset, color: "#ffffff", outline: true, outlineColor: "#000000", outlineWidth: 4, shadow: true, background: false },
+      "shake-pop": { preset, color: "#ffffff", outline: true, outlineColor: "#000000", outlineWidth: 2, shadow: true, background: false },
     };
     updateCaption(styles[preset]);
   }
@@ -552,7 +556,7 @@ export function LocalEditingStudio() {
           }
           ctx.fillStyle = item.color;
           ctx.strokeStyle = item.outlineColor;
-          ctx.lineWidth = Math.max(1, item.outlineWidth * height / 720);
+          ctx.lineWidth = outlineWidthForFont(item.size, item.outlineWidth, fontSize);
           ctx.lineJoin = "round";
           ctx.shadowColor = item.shadow ? "rgba(0,0,0,.8)" : "transparent";
           ctx.shadowBlur = item.shadow ? Math.max(2, fontSize * 0.12) : 0;
@@ -670,7 +674,7 @@ export function LocalEditingStudio() {
                   }} />
                   {captions.filter((item) => item.text.trim() && time >= item.start && time <= item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
                     left: `${item.x}%`, top: `${item.y}%`, width: `${item.width}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px`,
-                    WebkitTextStroke: item.outline ? `${Math.max(1, item.outlineWidth / 2)}px ${item.outlineColor}` : "0 transparent",
+                    WebkitTextStroke: item.outline ? `${outlineWidthForFont(item.size, item.outlineWidth, Math.min(36, item.size / 1.5))}px ${item.outlineColor}` : "0 transparent",
                     textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
                     backgroundColor: item.background ? `${item.backgroundColor}${Math.round(item.backgroundOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent",
                     padding: item.background ? "0.2em 0.35em" : 0,
@@ -713,8 +717,9 @@ export function LocalEditingStudio() {
               {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <li key={item.id}><button className="editor-clip-select" type="button" aria-pressed={captionIndex === index} onClick={() => setCaptionIndex(index)}>{index + 1}. {item.text || "Subtitle"}</button><button type="button" aria-label={`Remove subtitle ${index + 1}`} onClick={() => { setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }}><X size={18} /></button></li>)}</ol>}
               {caption && <><label>စာတန်း<textarea value={caption.text} onChange={(event) => updateCaption({ text: event.target.value })} placeholder="မြန်မာစာတန်းကို ဒီမှာရေးပါ" rows={3} /></label>
               <label>Text style preset<select value={caption.preset} onChange={(event) => setCaptionPreset(event.target.value as Caption["preset"])}><option value="custom">Custom</option><option value="white-outline">White + black outline</option><option value="yellow-outline">Yellow + black outline</option><option value="black-box">Black box + white text</option><option value="shake-pop">Shake / Pop</option></select></label>
-              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min="0" step="0.1" value={caption.start} onChange={(event) => updateCaption({ start: Number(event.target.value) })} /></label><label>End (seconds)<input type="number" min="0" step="0.1" value={caption.end} onChange={(event) => updateCaption({ end: Number(event.target.value) })} /></label><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="18" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
+              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min="0" step="0.1" value={caption.start} onChange={(event) => updateCaption({ start: Number(event.target.value) })} /></label><label>End (seconds)<input type="number" min="0" step="0.1" value={caption.end} onChange={(event) => updateCaption({ end: Number(event.target.value) })} /></label><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="16" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
               <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.outline} onChange={(event) => updateCaption({ outline: event.target.checked, preset: "custom" })} /> Outline / stroke</label>{caption.outline && <><label>Outline color<input type="color" value={caption.outlineColor} onChange={(event) => updateCaption({ outlineColor: event.target.value, preset: "custom" })} /></label><label>Outline width <strong>{caption.outlineWidth}px</strong><input type="range" min="1" max="10" value={caption.outlineWidth} onChange={(event) => updateCaption({ outlineWidth: Number(event.target.value), preset: "custom" })} /></label></>}</div>
+              {caption.outline && <p className="editor-hint">စာလုံးအတွင်းအရောင် ထင်ရှားစေရန် outline ကို စာလုံးအရွယ်နှင့်အညီ အလိုအလျောက် လျှော့ပေးပါမည်။</p>}
               <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.shadow} onChange={(event) => updateCaption({ shadow: event.target.checked, preset: "custom" })} /> Drop shadow</label><label className="editor-checkbox"><input type="checkbox" checked={caption.background} onChange={(event) => updateCaption({ background: event.target.checked, preset: "custom" })} /> Text background box</label>{caption.background && <><label>Box color<input type="color" value={caption.backgroundColor} onChange={(event) => updateCaption({ backgroundColor: event.target.value, preset: "custom" })} /></label><label>Box opacity <strong>{caption.backgroundOpacity}%</strong><input type="range" min="10" max="100" value={caption.backgroundOpacity} onChange={(event) => updateCaption({ backgroundOpacity: Number(event.target.value), preset: "custom" })} /></label></>}</div></>}
               <label className="editor-upload"><Upload size={15} /> Import font (.ttf / .otf)<input type="file" accept=".ttf,.otf" onChange={(event) => void importFont(event.target.files?.[0])} /></label>{font && <small>{font.name}</small>}
             </div>}
