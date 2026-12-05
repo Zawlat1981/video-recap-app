@@ -1,4 +1,4 @@
-const CACHE_NAME = "recapkit-shell-v11";
+const CACHE_NAME = "recapkit-shell-v13";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -53,7 +53,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
   const navigation = event.request.mode === "navigate" && url.pathname === "/";
-  const asset = APP_SHELL.includes(url.pathname) && url.pathname !== "/" || url.pathname.startsWith("/_next/static/");
+  const asset = APP_SHELL.includes(url.pathname) && url.pathname !== "/" || url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/ai-runtime/");
   if ((!navigation && !asset) || event.request.headers.has("range")) return;
 
   event.respondWith((async () => {

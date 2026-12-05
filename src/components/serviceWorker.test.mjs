@@ -58,3 +58,16 @@ test("refreshes static assets but never intercepts API requests", async () => {
   assert.equal(await sw.request("/api/video"), undefined);
   await assert.rejects(sw.request("/_next/static/missing.js"), /offline/);
 });
+
+test("caches the AI worker and runtime assets for offline use", async () => {
+  const sw = worker();
+  const paths = [
+    "/_next/static/chunks/ai-worker.js",
+    "/ai-runtime/transformers.web.min.js",
+    "/ai-runtime/ort-wasm-simd-threaded.jsep.mjs",
+    "/ai-runtime/ort-wasm-simd-threaded.jsep.wasm",
+  ];
+  for (const path of paths) assert.equal(await (await sw.request(path)).text(), "network");
+  sw.setOnline(false);
+  for (const path of paths) assert.equal(await (await sw.request(path)).text(), "network");
+});

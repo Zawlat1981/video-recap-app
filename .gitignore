@@ -19,6 +19,7 @@
 
 # production
 /build
+/public/ai-runtime/
 
 # misc
 .DS_Store

@@ -4,14 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import type { FFFSType } from "@ffmpeg/ffmpeg";
 import { fetchFile } from "@ffmpeg/util";
-import { Clapperboard, Download, Film, GripVertical, Mic, Music, Plus, RefreshCw, Scissors, Settings2, Type, Upload, X, ChevronDown, ChevronUp } from "lucide-react";
+import { Clapperboard, Download, Film, GripVertical, Mic, Music, Plus, RefreshCw, Scissors, Settings2, Sparkles, Type, Upload, X, ChevronDown, ChevronUp } from "lucide-react";
+import { AIScript } from "./AIScript";
 import { clearDraft, clearExport, loadDraft, loadExport, mediaFor, moveProjectClip, replaceProjectClip, saveDraft, saveExport } from "./editorDraft";
 import type { Caption, Clip, EditorProject, Filter, Ratio, Resolution } from "./editorDraft";
 import { exportProgress as calculateExportProgress } from "./exportProgress";
 import { renderHardwareVideo } from "./hardwareExport";
 import { tryStreamCopy } from "./safeStreamCopy";
 
-type Tool = "cut" | "merge" | "text" | "audio" | "export";
+type Tool = "cut" | "merge" | "text" | "audio" | "export" | "ai";
 type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }[] };
 
 function newCaption(): Caption {
@@ -53,6 +54,7 @@ const tools = [
   { id: "text", name: "Text & Fonts", icon: Type },
   { id: "audio", name: "Audio & Voice", icon: Music },
   { id: "export", name: "Adjust & Export", icon: Settings2 },
+  { id: "ai", name: "AI Script", icon: Sparkles },
 ] as const;
 
 function dimensions(ratio: Ratio, resolution: Resolution): [number, number] {
@@ -120,6 +122,8 @@ async function probe(ffmpeg: FFmpeg, name: string, index: number): Promise<{ dur
 
 export function LocalEditingStudio() {
   const [tool, setTool] = useState<Tool>("cut");
+  const [aiIdea, setAiIdea] = useState("");
+  const [aiOutput, setAiOutput] = useState("");
   const [clips, setClips] = useState<Clip[]>([]);
   const [selected, setSelected] = useState(0);
   const [clipHistory, setClipHistory] = useState<{ clips: Clip[]; selected: number }[]>([]);
@@ -961,6 +965,7 @@ export function LocalEditingStudio() {
           <section className="editor-panel" aria-live="polite">
             <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">LOCAL</span></div>
             <fieldset className="editor-controls" disabled={busy}>
+            {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} output={aiOutput} setOutput={setAiOutput} />}
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
               <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>
