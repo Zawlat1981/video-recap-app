@@ -14,13 +14,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "RecapKit | Myanmar Creator Studio",
+  title: "ClipNest | Myanmar Creator Studio",
   description: "A video workspace for Myanmar creators.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "RecapKit",
+    title: "ClipNest",
   },
 };
 

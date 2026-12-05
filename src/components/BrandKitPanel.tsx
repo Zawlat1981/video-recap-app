@@ -77,7 +77,7 @@ export function BrandKitPanel({
         <label>Watermark opacity <strong>{Math.round(logoOpacity * 100)}%</strong><input type="range" min={0.1} max={1} step={0.05} value={logoOpacity} onChange={(event) => onChange({ logoOpacity: Number(event.target.value) })} /></label>
         <label>Watermark scale <strong>{Math.round(logoScale * 100)}%</strong><input type="range" min={0.05} max={0.5} step={0.01} value={logoScale} onChange={(event) => onChange({ logoScale: Number(event.target.value) })} /></label>
       </>}
-      <label className="phase2-check"><input type="checkbox" checked={introEnabled} onChange={(event) => onChange({ introEnabled: event.target.checked })} />Add 3-second RecapKit intro</label>
+      <label className="phase2-check"><input type="checkbox" checked={introEnabled} onChange={(event) => onChange({ introEnabled: event.target.checked })} />Add 3-second intro</label>
       <label className="phase2-check"><input type="checkbox" checked={outroEnabled} onChange={(event) => onChange({ outroEnabled: event.target.checked })} />Add 5-second Burmese subscribe outro</label>
       <p className="phase2-help">The bundled Noto Sans Myanmar font is available for Burmese text on the browser and render server. Extra fonts can be configured on the backend.</p>
     </div>

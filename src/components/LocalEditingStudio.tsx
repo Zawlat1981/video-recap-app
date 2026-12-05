@@ -8,6 +8,8 @@ import { Clapperboard, Download, Film, Mic, Music, Plus, Scissors, Settings2, Ty
 import { clearDraft, clearExport, loadDraft, loadExport, mediaFor, saveDraft, saveExport } from "./editorDraft";
 import type { Caption, Clip, EditorProject, Filter, Ratio, Resolution } from "./editorDraft";
 import { exportProgress as calculateExportProgress } from "./exportProgress";
+import { renderHardwareVideo } from "./hardwareExport";
+import { tryStreamCopy } from "./safeStreamCopy";
 
 type Tool = "cut" | "merge" | "text" | "audio" | "export";
 type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }[] };
@@ -147,6 +149,7 @@ export function LocalEditingStudio() {
   const [draftState, setDraftState] = useState<"loading" | "ready" | "error" | "clearing">("loading");
   const [saveStatus, setSaveStatus] = useState("");
   const [exportProgress, setExportProgress] = useState<number | null>(null);
+  const [exportMode, setExportMode] = useState("");
   const [exportWarning, setExportWarning] = useState("");
   const [savedExport, setSavedExport] = useState<Blob | null>(null);
   const [exportStored, setExportStored] = useState(true);
@@ -318,8 +321,8 @@ export function LocalEditingStudio() {
       }
       const registration = await navigator.serviceWorker?.getRegistration();
       if (!registration) throw new Error("Service worker is not available.");
-      await registration.showNotification("RecapKit", {
-        body: "RecapKit: ဗီဒီယို Export ထုတ်ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ",
+      await registration.showNotification("ClipNest", {
+        body: "ClipNest: ဗီဒီယို Export ထုတ်ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ",
         icon: "/icon.svg",
         tag: "recapkit-export-ready",
       });
@@ -569,6 +572,7 @@ export function LocalEditingStudio() {
     if (!extractAudio) {
       exportJob.current = { ffmpeg, controller };
       setExportProgress(0);
+      setExportMode("CPU Compatibility Mode");
       setExportWarning("");
       if ("Notification" in window) {
         try {
@@ -607,7 +611,7 @@ export function LocalEditingStudio() {
         await checkExec(ffmpeg, ["-i", "/inputs/clip0", "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "audio.mp3"]);
         const data = await ffmpeg.readFile("audio.mp3");
         if (typeof data === "string") throw new Error("Audio output is invalid.");
-        download(new Blob([new Uint8Array(data)], { type: "audio/mpeg" }), "recapkit-audio.mp3");
+        download(new Blob([new Uint8Array(data)], { type: "audio/mpeg" }), "clipnest-audio.mp3");
       } else {
         const [width, height] = dimensions(ratio, resolution);
         const args: string[] = [];
@@ -619,23 +623,30 @@ export function LocalEditingStudio() {
         if (voice) args.push("-i", "/inputs/voice");
 
         const filters: string[] = [];
+        const audioFilters: string[] = [];
         const labels: string[] = [];
+        const overlays: { caption: Caption; canvas: HTMLCanvasElement }[] = [];
         infos.forEach((info, i) => {
           const from = selectedClips[i].start;
           const to = Math.min(selectedClips[i].end ?? info.duration, info.duration);
           const length = to - from;
           if (from < 0 || !Number.isFinite(from) || !Number.isFinite(to) || length <= 0) throw new Error(`Clip ${i + 1} has an invalid trim range.`);
           filters.push(`[${i}:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps},format=yuv420p[v${i}]`);
-          if (info.audio) filters.push(`[${i}:a]atrim=start=${from}:end=${to},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${length}[a${i}]`);
-          else filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${length}[a${i}]`);
+          const audioFilter = info.audio
+            ? `[${i}:a]atrim=start=${from}:end=${to},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${length}[a${i}]`
+            : `anullsrc=r=48000:cl=stereo,atrim=duration=${length}[a${i}]`;
+          filters.push(audioFilter);
+          audioFilters.push(audioFilter);
           labels.push(`[v${i}][a${i}]`);
         });
         const outputDuration = infos.reduce((total, info, i) =>
           total + Math.min(selectedClips[i].end ?? info.duration, info.duration) - selectedClips[i].start, 0) / speed;
         filters.push(`${labels.join("")}concat=n=${infos.length}:v=1:a=1[joinedv][joineda]`);
+        audioFilters.push(`${infos.map((_, i) => `[a${i}]`).join("")}concat=n=${infos.length}:v=0:a=1[joineda]`);
         const filterOptions = filter === "mono" ? ",hue=s=0" : filter === "vivid" ? ",eq=contrast=1.12:saturation=1.35" : filter === "warm" ? ",colorbalance=rs=.08:bs=-.04" : filter === "cool" ? ",colorbalance=rs=-.04:bs=.08" : "";
         filters.push(`[joinedv]setpts=PTS/${speed},eq=brightness=${(brightness - 100) / 100}:contrast=${contrast / 100}:saturation=${saturation / 100}${filterOptions}[adjusted]`);
         filters.push(`[joineda]atempo=${speed}[baseaudio]`);
+        audioFilters.push(`[joineda]atempo=${speed}[baseaudio]`);
         let videoOutput = "[adjusted]";
         for (const [index, item] of captions.entries()) {
           if (!item.text.trim()) continue;
@@ -675,6 +686,7 @@ export function LocalEditingStudio() {
             if (item.outline) ctx.strokeText(line, textX, y);
             ctx.fillText(line, textX, y);
           });
+          overlays.push({ caption: item, canvas });
           const image = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Text image မပြုလုပ်နိုင်ပါ။")), "image/png"));
           checkCancelled();
           const path = `overlay${index}.png`;
@@ -701,14 +713,61 @@ export function LocalEditingStudio() {
         let audioOutput = "[baseaudio]";
         if (extra.length) {
           filters.push(`[baseaudio]${extra.map((i) => `[${i}:a]`).join("")}amix=inputs=${extra.length + 1}:duration=first:dropout_transition=0:normalize=0[outa]`);
+          audioFilters.push(`[baseaudio]${extra.map((i) => `[${i}:a]`).join("")}amix=inputs=${extra.length + 1}:duration=first:dropout_transition=0:normalize=0[outa]`);
           audioOutput = "[outa]";
         }
         args.push("-filter_complex", filters.join(";"), "-map", videoOutput, "-map", audioOutput, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-threads", "1", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "output.mp4");
-        ffmpeg.on("progress", ({ time: outputTime }) => {
-          if (!controller.signal.aborted) setExportProgress((previous) => calculateExportProgress(outputTime, outputDuration, previous ?? 0));
-        });
-        setMessage("ဖုန်း/ကွန်ပျူတာပေါ်မှာ render လုပ်နေပါတယ်။ အချိန်ယူနိုင်ပါတယ်…");
-        await checkExec(ffmpeg, args);
+        let exportComplete = false;
+        const unadjusted = brightness === 100 && contrast === 100 && saturation === 100 && filter === "none";
+        if (unadjusted && speed === 1 && !overlays.length && !music && !voice) {
+          try {
+            setExportMode("Checking Fast Stream Copy");
+            setMessage("Clip compatibility ကို စစ်နေပါတယ်…");
+            exportComplete = await tryStreamCopy(ffmpeg, selectedClips, infos.map((info) => info.duration), width, height, fps, controller.signal);
+            if (exportComplete) setExportMode("Fast Stream Copy");
+          } catch (error) {
+            checkCancelled();
+            console.warn("Stream copy failed; switching to re-encoding:", error);
+          }
+        }
+        if (!exportComplete) {
+          try {
+            setExportMode("WebCodecs Hardware Preferred Mode");
+            setMessage("WebCodecs ဖြင့် video render လုပ်နေပါတယ်…");
+            const video = await renderHardwareVideo({
+              clips: selectedClips, durations: infos.map((info) => info.duration), width, height, fps, speed, overlays,
+              colorFilter: unadjusted ? null : colorPreview,
+              signal: controller.signal,
+              onProgress: (progress) => setExportProgress(Math.min(79, Math.floor(progress * 80))),
+            });
+            checkCancelled();
+            await ffmpeg.writeFile("hardware-video.mp4", video);
+            const audioArgs: string[] = [];
+            selectedClips.forEach((_, i) => audioArgs.push("-i", `/inputs/clip${i}`));
+            if (music) audioArgs.push("-i", "/inputs/music");
+            if (voice) audioArgs.push("-i", "/inputs/voice");
+            audioArgs.push("-filter_complex", audioFilters.join(";"), "-map", audioOutput, "-vn", "-c:a", "aac", "-b:a", "128k", "hardware-audio.m4a");
+            setExportProgress(80);
+            setMessage("Audio ကို ပြင်ဆင်နေပါတယ်…");
+            await checkExec(ffmpeg, audioArgs);
+            checkCancelled();
+            setExportProgress(95);
+            await checkExec(ffmpeg, ["-i", "hardware-video.mp4", "-i", "hardware-audio.m4a", "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "output.mp4"]);
+            exportComplete = true;
+          } catch (error) {
+            checkCancelled();
+            console.warn("WebCodecs export failed; switching to FFmpeg:", error);
+            setMessage("WebCodecs မရနိုင်သဖြင့် CPU compatibility mode သို့ ပြောင်းနေပါတယ်။");
+            setExportProgress(0);
+          }
+        }
+        if (!exportComplete) {
+          setExportMode("CPU Compatibility Mode");
+          ffmpeg.on("progress", ({ time: outputTime }) => {
+            if (!controller.signal.aborted) setExportProgress((previous) => calculateExportProgress(outputTime, outputDuration, previous ?? 0));
+          });
+          await checkExec(ffmpeg, args);
+        }
         checkCancelled();
         const data = await ffmpeg.readFile("output.mp4");
         checkCancelled();
@@ -726,7 +785,7 @@ export function LocalEditingStudio() {
         setSavedExport(blob);
         setExportStored(true);
         setExportProgress(100);
-        if (document.visibilityState === "visible") download(blob, "recapkit-video.mp4");
+        if (document.visibilityState === "visible") download(blob, "clipnest-video.mp4");
         if (permission) void notifyExport(permission);
       }
       setMessage(extractAudio ? "MP3 audio ထုတ်ပြီးပါပြီ။" : "Video export ပြီးပါပြီ။");
@@ -754,13 +813,13 @@ export function LocalEditingStudio() {
   return (
     <main className="editor-app">
       <header className="editor-header">
-        <div className="editor-brand"><span><Clapperboard size={22} /></span><div><strong>recapkit</strong><small>LOCAL VIDEO STUDIO</small></div></div>
+        <div className="editor-brand"><span><Clapperboard size={22} /></span><div><strong>ClipNest</strong><small>LOCAL VIDEO STUDIO</small></div></div>
         <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending} onClick={() => void newProject()}>Clear Draft / New Project</button>
       </header>
       {saveStatus && <p className="editor-draft-status" role="status">{saveStatus}</p>}
       {exportWarning && <p className="editor-message" role="status">{exportWarning}</p>}
       {savedExport && <div className="editor-export-status">
-        <button type="button" className="editor-primary" onClick={() => download(savedExport, "recapkit-video.mp4")}><Download size={16} /> Download video</button>
+        <button type="button" className="editor-primary" onClick={() => download(savedExport, "clipnest-video.mp4")}><Download size={16} /> Download video</button>
         <button type="button" className="editor-secondary" disabled={busy} onClick={() => {
           const discard = exportStored ? clearExport().then(() => null) : loadExport();
           void discard.then((blob) => { setSavedExport(blob); setExportStored(true); }).catch((error) => setExportWarning(`Export ဖျက်မရပါ။ ${error instanceof Error ? error.message : ""}`));
@@ -896,6 +955,7 @@ export function LocalEditingStudio() {
             </div>}
             </fieldset>
             {tool === "export" && (exportProgress !== null || (savedExport && exportStored)) && <div className="editor-export-progress">
+              {exportMode && <span>{exportMode}</span>}
               <span role="status">{exportProgress === 100 || (exportProgress === null && savedExport && exportStored)
                 ? "100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ"
                 : busy && exportJob.current ? `Exporting... ${exportProgress}%` : `Export stopped ${exportProgress}%`}</span>
@@ -903,7 +963,7 @@ export function LocalEditingStudio() {
                 <progress aria-label="Export progress" max={100} value={exportProgress} />
                 {busy && exportJob.current && exportProgress < 100 && <button type="button" className="editor-secondary" onClick={cancelExport}>Cancel Export</button>}
               </div>}
-              {savedExport && (exportProgress === 100 || (exportProgress === null && exportStored)) && <button type="button" className="editor-primary" onClick={() => download(savedExport, "recapkit-video.mp4")}><Download size={16} /> 100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ</button>}
+              {savedExport && (exportProgress === 100 || (exportProgress === null && exportStored)) && <button type="button" className="editor-primary" onClick={() => download(savedExport, "clipnest-video.mp4")}><Download size={16} /> 100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ</button>}
             </div>}
             {message && <p className="editor-message" role="status">{message}</p>}
           </section>

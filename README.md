@@ -1,6 +1,6 @@
-# RecapKit Video Studio
+# ClipNest Video Studio
 
-RecapKit is a browser-based video editor with local FFmpeg.wasm processing and a bundled Noto Sans Myanmar font. Enter Burmese captions as Unicode text.
+ClipNest is a browser-based video editor with local FFmpeg.wasm processing and a bundled Noto Sans Myanmar font. Enter Burmese captions as Unicode text.
 
 ## Run locally
 
@@ -21,7 +21,9 @@ The service worker checks the network first for the app shell and static assets,
 
 Video inputs are accessed locally through Blob URLs and FFmpeg's WORKERFS; the editor does not enforce a file-size limit. Browser memory, storage, and FFmpeg.wasm limits still apply, especially when exporting long or 4K videos. Output is held in memory, so successful export is not guaranteed for every file or device. Try 720p first. Microphone recording requires browser permission and a secure context.
 
-MP4 export uses FFmpeg's Web Worker and the `ultrafast` preset. Progress is an estimate based on output duration and reaches 100% only after the video is saved to IndexedDB. Cancel stops the worker. The latest completed video is kept separately from the project draft; use **Download video** to save it again or **Delete saved export** to free space. If storage fails, download the in-memory result before leaving the page. Browser storage can be evicted or cleared.
+For unadjusted clips without captions, added audio, or speed changes, the editor attempts fast stream copy only when the streams and trim boundaries meet strict compatibility checks; it verifies the resulting timestamps before accepting the output. Otherwise it re-encodes. WebCodecs exports apply the preview's canvas color filters before adding captions and use hardware-preferred H.264 encoding. Hardware preference is a browser hint, not a guarantee of GPU use or faster export. If WebCodecs or canvas filters are unavailable or fail, the editor uses FFmpeg's `ultrafast` CPU preset. The FFmpeg filters use different color math, so the appearance can vary between modes. Audio processing uses FFmpeg in either re-encoding mode.
+
+Progress is an estimate and reaches 100% only after the video is saved to IndexedDB. Cancel stops the export. The latest completed video is kept separately from the project draft; use **Download video** to save it again or **Delete saved export** to free space. If storage fails, download the in-memory result before leaving the page. Browser storage can be evicted or cleared.
 
 Export requests notification permission and a screen wake lock where supported. A completion notification opens the saved export; notifications require permission, a working service worker, and browser/OS support (on iOS, install the app to the Home Screen). Wake locks are released when the page is hidden and reacquired when visible. Browsers and mobile operating systems can throttle, suspend, or terminate background pages and workers, including while another app is open or the screen is locked. Neither workers nor wake locks guarantee background completion; keep the editor open and the screen awake for reliable exports. Closing or reloading the page cancels an unfinished export.
 

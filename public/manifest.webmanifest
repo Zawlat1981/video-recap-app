@@ -1,6 +1,6 @@
 {
-  "name": "RecapKit Myanmar Creator Studio",
-  "short_name": "RecapKit",
+  "name": "ClipNest",
+  "short_name": "ClipNest",
   "description": "Offline and online mobile video editor for Myanmar creators",
   "start_url": "/",
   "display": "standalone",

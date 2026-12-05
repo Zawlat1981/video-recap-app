@@ -104,7 +104,7 @@ export function TemplatesProPanel({ currentTemplate, appliedTemplateId, onApply 
         {templates.map((template, index) => (
           <article className={`phase3-template-card${appliedTemplateId === template.id ? " selected" : ""}`} key={template.id}>
             <button type="button" className={`phase3-template-art art-${index % 8}`} style={{ aspectRatio: template.ratio.replace(":", " / "), background: `linear-gradient(145deg, ${template.brandPrimary}, #172a3a 75%)` }} onClick={() => onApply(template)} aria-label={`Apply ${template.name}`}>
-              <span className="phase3-art-kicker">{template.category}</span><strong>{template.textOverlay}</strong><span className="phase3-art-brand">RECAPKIT</span>
+              <span className="phase3-art-kicker">{template.category}</span><strong>{template.textOverlay}</strong><span className="phase3-art-brand">ClipNest</span>
             </button>
             <div className="phase3-template-info"><span><strong>{template.name}</strong><small>{template.description}</small></span>{appliedTemplateId === template.id ? <Check size={17} /> : <Sparkles size={16} />}</div>
             <div className="phase3-template-actions"><button className="button button-secondary" type="button" onClick={() => onApply(template)}>Apply template</button>{template.custom && <button className="phase3-remove-template" type="button" onClick={() => removeTemplate(template.id)}>Remove</button>}</div>

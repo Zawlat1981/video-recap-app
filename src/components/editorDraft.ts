@@ -112,7 +112,7 @@ function openDatabase(): Promise<IDBDatabase> {
       else resolve(request.result);
     };
     request.onerror = () => reject(request.error);
-    request.onblocked = () => { blocked = true; reject(new Error("Close other RecapKit tabs before opening the draft.")); };
+    request.onblocked = () => { blocked = true; reject(new Error("Close other ClipNest tabs before opening the draft.")); };
   });
 }
 

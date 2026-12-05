@@ -13,6 +13,8 @@
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "lucide-react": "^1.52.0",
+    "mediabunny": "^1.66.5",
+    "mp4-muxer": "^5.2.2",
     "next": "^16.5.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"

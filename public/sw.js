@@ -1,4 +1,4 @@
-const CACHE_NAME = "recapkit-shell-v9";
+const CACHE_NAME = "recapkit-shell-v10";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -64,7 +64,7 @@ self.addEventListener("fetch", (event) => {
           const cache = await caches.open(CACHE_NAME);
           await cache.put(navigation ? "/" : event.request, response.clone());
         } catch (error) {
-          console.error("RecapKit offline cache update failed:", error);
+          console.error("ClipNest offline cache update failed:", error);
         }
       }
       return response;
