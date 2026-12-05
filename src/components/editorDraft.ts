@@ -1,4 +1,23 @@
 export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null };
+export type ClipState = { clips: Clip[]; selected: number };
+
+export function replaceProjectClip(state: ClipState, id: string | undefined, file: File, newId: string): ClipState | null {
+  const replacement: Clip = { id: newId, sourceId: newId, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
+  if (!id && state.clips.length === 0) return { clips: [replacement], selected: 0 };
+  const index = state.clips.findIndex((clip) => clip.id === id);
+  if (index < 0) return null;
+  return { clips: state.clips.map((clip, i) => i === index ? replacement : clip), selected: state.selected };
+}
+
+export function moveProjectClip(state: ClipState, from: number, to: number): ClipState | null {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= state.clips.length ||
+    to < 0 || to >= state.clips.length || from === to) return null;
+  const clips = [...state.clips];
+  const [clip] = clips.splice(from, 1);
+  clips.splice(to, 0, clip);
+  return { clips, selected: clips.findIndex((item) => item.id === state.clips[state.selected].id) };
+}
+
 export type CaptionPreset = "custom" | "white-outline" | "yellow-outline" | "black-box" | "shake-pop";
 export type Caption = {
   id: string; text: string; start: number; end: number; size: number; color: string; x: number; y: number;

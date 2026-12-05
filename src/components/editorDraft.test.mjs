@@ -1,0 +1,33 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { moveProjectClip, replaceProjectClip } from "./editorDraft.ts";
+
+const clip = (id) => ({ id, sourceId: id, file: new File([id], `${id}.mp4`), start: 1, end: 2, rangeStart: 1, rangeEnd: 2 });
+const ids = (state) => state.clips.map((item) => item.id);
+
+test("replacing one clip resets only its trim and preserves other clips and selection", () => {
+  const state = { clips: [clip("a"), clip("b"), clip("c")], selected: 1 };
+  const file = new File(["new"], "new.mp4");
+  const result = replaceProjectClip(state, "c", file, "new");
+  assert.deepEqual(ids(result), ["a", "b", "new"]);
+  assert.equal(result.selected, 1);
+  assert.equal(result.clips[0], state.clips[0]);
+  assert.equal(result.clips[1], state.clips[1]);
+  assert.deepEqual(result.clips[2], { id: "new", sourceId: "new", file, start: 0, end: null, rangeStart: 0, rangeEnd: null });
+  assert.equal(replaceProjectClip(state, "missing", file, "new"), null);
+  assert.deepEqual(ids(replaceProjectClip({ clips: [], selected: 0 }, undefined, file, "new")), ["new"]);
+});
+
+test("moving to a position keeps the selected clip selected in both directions", () => {
+  const state = { clips: [clip("a"), clip("b"), clip("c"), clip("d")], selected: 1 };
+  const forward = moveProjectClip(state, 0, 3);
+  assert.deepEqual(ids(forward), ["b", "c", "d", "a"]);
+  assert.equal(forward.selected, 0);
+  const back = moveProjectClip(state, 3, 0);
+  assert.deepEqual(ids(back), ["d", "a", "b", "c"]);
+  assert.equal(back.selected, 2);
+  const selected = moveProjectClip(state, 1, 3);
+  assert.equal(selected.selected, 3);
+  assert.equal(moveProjectClip(state, 0, 0), null);
+  assert.equal(moveProjectClip(state, 4, 0), null);
+});

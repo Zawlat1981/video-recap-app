@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import type { FFFSType } from "@ffmpeg/ffmpeg";
 import { fetchFile } from "@ffmpeg/util";
-import { Clapperboard, Download, Film, Mic, Music, Plus, Scissors, Settings2, Type, Upload, X, ChevronDown, ChevronUp } from "lucide-react";
-import { clearDraft, clearExport, loadDraft, loadExport, mediaFor, saveDraft, saveExport } from "./editorDraft";
+import { Clapperboard, Download, Film, GripVertical, Mic, Music, Plus, RefreshCw, Scissors, Settings2, Type, Upload, X, ChevronDown, ChevronUp } from "lucide-react";
+import { clearDraft, clearExport, loadDraft, loadExport, mediaFor, moveProjectClip, replaceProjectClip, saveDraft, saveExport } from "./editorDraft";
 import type { Caption, Clip, EditorProject, Filter, Ratio, Resolution } from "./editorDraft";
 import { exportProgress as calculateExportProgress } from "./exportProgress";
 import { renderHardwareVideo } from "./hardwareExport";
@@ -164,6 +164,9 @@ export function LocalEditingStudio() {
   const fontRequest = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const previewingTrimStart = useRef(false);
+  const clipList = useRef<HTMLOListElement | null>(null);
+  const drag = useRef<{ id: string; target: string; pointerId: number; x: number; y: number; frame: number } | null>(null);
+  const [dragTarget, setDragTarget] = useState<string | null>(null);
   const currentClip = clips[selected];
   const start = currentClip?.start ?? 0;
   const end = currentClip?.end ?? duration;
@@ -259,6 +262,7 @@ export function LocalEditingStudio() {
     exportJob.current?.controller.abort();
     exportJob.current?.ffmpeg.terminate();
     void wakeLock.current?.release();
+    if (drag.current) cancelAnimationFrame(drag.current.frame);
   }, []);
 
   useEffect(() => {
@@ -331,28 +335,77 @@ export function LocalEditingStudio() {
     }
   }
 
-  function addClips(files: FileList | null, replace: boolean) {
+  function addClips(files: FileList | null) {
     if (!files?.length) return;
     rememberClips();
     const next = Array.from(files).map((file) => {
       const id = crypto.randomUUID();
       return { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
     });
-    setClips((existing) => replace ? next : [...existing, ...next]);
-    if (replace) {
-      setSelected(0);
-    }
+    setClips((existing) => [...existing, ...next]);
     setMessage("");
   }
 
-  function moveClip(index: number, direction: number) {
-    const target = index + direction;
-    if (target < 0 || target >= clips.length) return;
+  function replaceClip(file: File | undefined, id: string | undefined) {
+    if (!file) return;
+    const next = replaceProjectClip({ clips, selected }, id, file, crypto.randomUUID());
+    if (!next) {
+      setMessage("Clip ကို ရှာမတွေ့ပါ။ ထပ်ကြိုးစားပါ။");
+      return;
+    }
     rememberClips();
-    const next = [...clips];
-    [next[index], next[target]] = [next[target], next[index]];
-    setClips(next);
-    setSelected(selected === index ? target : selected === target ? index : selected);
+    setClips(next.clips);
+    setSelected(next.selected);
+    setMessage("");
+  }
+
+  function moveClip(index: number, target: number) {
+    const next = moveProjectClip({ clips, selected }, index, target);
+    if (!next) return;
+    rememberClips();
+    setClips(next.clips);
+    setSelected(next.selected);
+    setMessage(`Clip ${index + 1} ကို နေရာ ${target + 1} သို့ ရွှေ့ပြီးပါပြီ။`);
+  }
+
+  function updateDragTarget(x: number, y: number) {
+    const active = drag.current;
+    if (!active) return;
+    active.x = x;
+    active.y = y;
+    const element = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-clip-id]");
+    if (element && clipList.current?.contains(element) && element.dataset.clipId) {
+      active.target = element.dataset.clipId;
+      setDragTarget(active.target);
+    }
+  }
+
+  function startClipDrag(event: React.PointerEvent<HTMLButtonElement>, id: string) {
+    if (event.button !== 0 || drag.current) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { id, target: id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, frame: 0 };
+    setDragTarget(id);
+    const scroll = () => {
+      const active = drag.current;
+      if (!active) return;
+      const margin = 80;
+      const delta = active.y < margin ? -12 : active.y > window.innerHeight - margin ? 12 : 0;
+      if (delta) {
+        window.scrollBy(0, delta);
+        updateDragTarget(active.x, active.y);
+      }
+      active.frame = requestAnimationFrame(scroll);
+    };
+    drag.current.frame = requestAnimationFrame(scroll);
+  }
+
+  function finishClipDrag(event: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) {
+    const active = drag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    cancelAnimationFrame(active.frame);
+    drag.current = null;
+    setDragTarget(null);
+    if (!cancelled) moveClip(clips.findIndex((clip) => clip.id === active.id), clips.findIndex((clip) => clip.id === active.target));
   }
 
   function removeClip(index: number) {
@@ -840,7 +893,7 @@ export function LocalEditingStudio() {
           <section className="editor-preview-card" aria-label="Video preview">
             <fieldset className="editor-controls" disabled={busy}>
             <div className="editor-section-head"><div><span className="editor-kicker">YOUR WORKSPACE</span><h1>Video preview</h1></div>
-              <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change video" : "Choose video"}<input type="file" accept="video/*,.mkv" onChange={(event) => { addClips(event.target.files, true); event.target.value = ""; }} /></label>
+              <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change video" : "Choose video"}<input type="file" accept="video/*,.mkv" onChange={(event) => { replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
             </div>
             <div className="editor-preview">
               {preview && currentClip && preview.id === currentClip.id ? (
@@ -918,8 +971,21 @@ export function LocalEditingStudio() {
             </div>}
             {tool === "merge" && <div className="editor-fields">
               <p>Video များထည့်ပြီး အပေါ်/အောက် ရွှေ့ကာ အစီအစဉ်ပြောင်းပါ။</p>
-              <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,.mkv" multiple onChange={(event) => { addClips(event.target.files, false); event.target.value = ""; }} /></label>
-              <ol className="editor-clip-list">{clips.map((clip, index) => <li key={clip.id}><button className="editor-clip-select" type="button" onClick={() => setSelected(index)} aria-pressed={selected === index}>{index + 1}. {clip.file.name} ({clip.start.toFixed(2)}–{clip.end === null ? "full" : clip.end.toFixed(2)}s)</button><button type="button" onClick={() => moveClip(index, -1)} disabled={index === 0} aria-label={`Move ${clip.file.name} up`}><ChevronUp size={18} /></button><button type="button" onClick={() => moveClip(index, 1)} disabled={index === clips.length - 1} aria-label={`Move ${clip.file.name} down`}><ChevronDown size={18} /></button><button type="button" onClick={() => removeClip(index)} aria-label={`Remove ${clip.file.name}`}><X size={18} /></button></li>)}</ol>
+              <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,.mkv" multiple onChange={(event) => { addClips(event.target.files); event.target.value = ""; }} /></label>
+              <ol className="editor-clip-list" ref={clipList}>{clips.map((clip, index) => <li key={clip.id} data-clip-id={clip.id} className={dragTarget === clip.id ? "editor-clip-drop-target" : undefined}>
+                <button className="editor-clip-drag" type="button" aria-label={`Drag clip ${index + 1}: ${clip.file.name}`} title="Drag to reorder" disabled={clips.length < 2}
+                  onPointerDown={(event) => startClipDrag(event, clip.id)}
+                  onPointerMove={(event) => { if (drag.current?.pointerId === event.pointerId) updateDragTarget(event.clientX, event.clientY); }}
+                  onPointerUp={(event) => finishClipDrag(event, false)}
+                  onPointerCancel={(event) => finishClipDrag(event, true)}
+                  onLostPointerCapture={(event) => finishClipDrag(event, true)}><GripVertical size={18} /></button>
+                <button className="editor-clip-select" type="button" onClick={() => setSelected(index)} aria-pressed={selected === index}>{index + 1}. {clip.file.name} ({clip.start.toFixed(2)}–{clip.end === null ? "full" : clip.end.toFixed(2)}s)</button>
+                <label className="editor-clip-position">Position<select aria-label={`Move clip ${index + 1}: ${clip.file.name} to position`} value={index} onChange={(event) => moveClip(index, Number(event.target.value))}>{clips.map((item, position) => <option key={item.id} value={position}>{position + 1}</option>)}</select></label>
+                <label className="editor-clip-replace" title="Replace clip"><RefreshCw size={18} /><input type="file" accept="video/*,.mkv" aria-label={`Replace clip ${index + 1}: ${clip.file.name}`} onChange={(event) => { replaceClip(event.target.files?.[0], clip.id); event.target.value = ""; }} /></label>
+                <button type="button" onClick={() => moveClip(index, index - 1)} disabled={index === 0} aria-label={`Move ${clip.file.name} up`}><ChevronUp size={18} /></button>
+                <button type="button" onClick={() => moveClip(index, index + 1)} disabled={index === clips.length - 1} aria-label={`Move ${clip.file.name} down`}><ChevronDown size={18} /></button>
+                <button type="button" onClick={() => removeClip(index)} aria-label={`Remove ${clip.file.name}`}><X size={18} /></button>
+              </li>)}</ol>
               <p className="editor-hint">Export လုပ်ချိန်တွင် clip အားလုံးကို ဤအစီအစဉ်အတိုင်း ဆက်ပါမယ်။</p>
               <p className="editor-hint">Project နှင့် video ဖိုင်အားလုံးကို ဤ browser တွင် auto-save လုပ်ပါမည်။</p>
             </div>}

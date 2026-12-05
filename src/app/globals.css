@@ -100,11 +100,19 @@ body {
 .editor-export-progress progress::-moz-progress-bar { background: #267c63; }
 .editor-export-progress .editor-primary { width: 100%; }
 .editor-clip-list { list-style: none; display: grid; gap: 7px; margin: 0; padding: 0; }
-.editor-clip-list li { display: flex; align-items: center; border: 1px solid #e0ebe6; border-radius: 8px; padding: 4px; min-width: 0; }
+.editor-clip-list li { display: flex; flex-wrap: wrap; align-items: center; border: 1px solid #e0ebe6; border-radius: 8px; padding: 4px; min-width: 0; }
 .editor-clip-list button { background: transparent; border: 0; cursor: pointer; color: #668078; padding: 7px; }
 .editor-clip-list button:disabled { opacity: .35; cursor: default; }
-.editor-clip-select { min-width: 0; flex: 1; text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.editor-clip-select { min-width: 90px; flex: 1; text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .editor-clip-select[aria-pressed="true"] { color: #1d7b60; font-weight: 700; }
+.editor-clip-list .editor-clip-drop-target { border-color: #267c63; background: #edf6f2; }
+.editor-clip-list .editor-clip-drag { touch-action: none; cursor: grab; padding: 10px 7px; }
+.editor-clip-list .editor-clip-drag:active { cursor: grabbing; }
+.editor-fields .editor-clip-list .editor-clip-position { display: flex; align-items: center; gap: 4px; font-size: 10px; }
+.editor-fields .editor-clip-list .editor-clip-position select { width: auto; min-height: 36px; padding: 4px; }
+.editor-fields .editor-clip-list .editor-clip-replace { position: relative; display: inline-flex; cursor: pointer; color: #668078; padding: 9px 7px; }
+.editor-fields .editor-clip-list .editor-clip-replace input { position: absolute; width: 1px; min-height: 1px; height: 1px; padding: 0; opacity: 0; }
+.editor-clip-replace:focus-within { outline: 2px solid #267c63; outline-offset: 2px; }
 @media (max-width: 900px) {
   .editor-layout { display: block; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .editor-header { height: 60px; padding: 0 16px; }
