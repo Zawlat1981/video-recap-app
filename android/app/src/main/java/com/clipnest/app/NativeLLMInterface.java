@@ -1,6 +1,8 @@
 package com.clipnest.app;
 
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import java.io.File;
@@ -23,11 +25,11 @@ import org.json.JSONObject;
  * "progress" | "token" | "result" | "error". See src/services/nativeEngine.ts.
  */
 public class NativeLLMInterface {
-    static final String MODEL_NAME = "Qwen2.5-3B-Instruct-Q4_K_M";
-    static final String MODEL_FILE = "qwen2.5-3b-instruct-q4_k_m.gguf";
+    static final String MODEL_NAME = "gemma-2-2b-it-Q4_K_M";
+    static final String MODEL_FILE = "gemma-2-2b-it-Q4_K_M.gguf";
     static final String MODEL_URL =
-        "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/" + MODEL_FILE;
-    static final long MODEL_BYTES = 2104932768L;
+        "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/" + MODEL_FILE;
+    static final long MODEL_BYTES = 1708582752L;
     static final int CONTEXT_LENGTH = 4096;
     static final int DEFAULT_MAX_TOKENS = 700;
 
@@ -53,6 +55,13 @@ public class NativeLLMInterface {
     @JavascriptInterface
     public boolean isAvailable() {
         return true;
+    }
+
+    @JavascriptInterface
+    public void openKeyPage() {
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
     }
 
     @JavascriptInterface
@@ -279,18 +288,28 @@ public class NativeLLMInterface {
         }
         if (failure[0] != null && streamed.length() == 0) throw new Exception(failure[0]);
         String text = output[0] != null ? output[0] : streamed.toString();
-        reply(id, "result", quote(text.replace("<|im_end|>", "").trim()));
+        reply(id, "result", quote(text.replace("<end_of_turn>", "").trim()));
     }
 
-    /** Qwen2.5 ChatML template. */
+    /** Gemma folds system instructions into the first user turn. */
     static String chatPrompt(JSONArray messages) throws Exception {
-        StringBuilder prompt = new StringBuilder();
+        StringBuilder prompt = new StringBuilder("<bos>");
+        StringBuilder system = new StringBuilder();
         for (int i = 0; i < messages.length(); i++) {
             JSONObject message = messages.getJSONObject(i);
-            prompt.append("<|im_start|>").append(message.getString("role")).append('\n')
-                .append(message.getString("content")).append("<|im_end|>\n");
+            String role = message.getString("role");
+            if ("system".equals(role)) {
+                system.append(message.getString("content")).append("\n\n");
+                continue;
+            }
+            prompt.append("<start_of_turn>").append("assistant".equals(role) ? "model" : "user").append('\n');
+            if ("user".equals(role) && system.length() > 0) {
+                prompt.append(system);
+                system.setLength(0);
+            }
+            prompt.append(message.getString("content")).append("<end_of_turn>\n");
         }
-        prompt.append("<|im_start|>assistant\n");
+        prompt.append("<start_of_turn>model\n");
         return prompt.toString();
     }
 

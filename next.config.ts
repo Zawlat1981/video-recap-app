@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const native = process.env.CLIPNEST_NATIVE === "1";
 
 const nextConfig: NextConfig = {
+  env: { VITE_GEMINI_API_KEY: process.env.VITE_GEMINI_API_KEY || "" },
   experimental: {
     agentUpgrade: "security",
   },

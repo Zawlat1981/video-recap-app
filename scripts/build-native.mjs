@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 import { join, sep } from "node:path";
 
 const root = process.cwd();
+const { loadEnvConfig } = createRequire(join(root, "package.json"))("@next/env");
+loadEnvConfig(root);
 const stage = join(root, ".native-build");
 const skipped = [join("src", "app", "api"), join("public", "ai-runtime")].map((path) => join(root, path));
 

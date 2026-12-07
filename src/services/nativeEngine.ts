@@ -9,14 +9,14 @@ export { isNativeAndroid };
 
 export const NATIVE_INFO: EngineInfo = {
   kind: "native",
-  label: "3B",
-  description: "Qwen2.5 3B Q4_K_M (native llama.cpp)",
-  bytes: 2_104_932_768,
+  label: "2B",
+  description: "Gemma 2 2B Q4_K_M (native llama.cpp)",
+  bytes: 1_708_582_752,
 };
 
 type NativeStatus = { cached: boolean; sizeBytes: number; loaded: boolean; model: string };
 
-/** Android engine: Qwen2.5-3B-Instruct-Q4_K_M.gguf through window.NativeLLM (llama.cpp), outside browser RAM limits. */
+/** Android engine: Gemma 2 2B GGUF through window.NativeLLM. */
 export function createNativeEngine(): AIEngine {
   const client = createNativeClient(window as unknown as NativeWindow);
 
@@ -36,8 +36,9 @@ export function createNativeEngine(): AIEngine {
 
   return {
     info: NATIVE_INFO,
+    isCached: async () => (await client.call<NativeStatus>("status")).cached,
     load,
-    generate: (input: DirectorInput, onScript: (text: string) => void): Promise<StoryBible> => runDirector(complete, input, onScript),
+    generate: (input: DirectorInput, onScript: (text: string) => void, onWarning?: (message: string) => void): Promise<StoryBible> => runDirector(complete, input, onScript, onWarning),
     dispose() {
       void client.call("cancel").catch(() => {});
       void client.call("unload").catch(() => {});

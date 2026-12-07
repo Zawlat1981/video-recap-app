@@ -1,4 +1,4 @@
-export type NativeBridge = { request(requestId: string, method: string, argsJson: string): void };
+export type NativeBridge = { request(requestId: string, method: string, argsJson: string): void; openKeyPage?(): void };
 export type NativeWindow = {
   NativeLLM?: Partial<NativeBridge>;
   NativeLLMCallback?: (requestId: string, kind: string, payloadJson: string) => void;

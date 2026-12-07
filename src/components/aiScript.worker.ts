@@ -1,5 +1,6 @@
 import { cacheModelInParts } from "./aiModelParts";
 import { runDirector } from "../services/aiDirector";
+import type { AIMode } from "../services/aiDirector";
 import type { ModelMemory } from "./aiMemory";
 import { MODEL, MODEL_BASE, MODEL_BYTES, MODEL_URL, REVISION } from "./aiModelConfig";
 
@@ -81,7 +82,7 @@ async function run(messages: { role: "system" | "user" | "assistant"; content: s
   return typeof output === "string" ? output.trim() : "";
 }
 
-type GenerateMessage = { type: "generate"; messages: { role: "user" | "assistant"; content: string }[]; memory: ModelMemory };
+type GenerateMessage = { type: "generate"; messages: { role: "user" | "assistant"; content: string }[]; memory: ModelMemory; mode: AIMode };
 
 self.onmessage = async (event: MessageEvent<{ type: "load" } | GenerateMessage>) => {
   if (working) return;
@@ -90,8 +91,8 @@ self.onmessage = async (event: MessageEvent<{ type: "load" } | GenerateMessage>)
     if (event.data.type === "load") {
       if (!generator) await load();
     } else {
-      const { messages, memory } = event.data;
-      const storyBible = await runDirector(run, { messages, memory }, (text) => self.postMessage({ type: "result", text }));
+      const { messages, memory, mode } = event.data;
+      const storyBible = await runDirector(run, { messages, memory, mode }, (text) => self.postMessage({ type: "result", text }), (message) => self.postMessage({ type: "warning", message }));
       self.postMessage({ type: "memory", storyBible });
     }
   } catch (error) {

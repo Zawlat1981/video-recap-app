@@ -94,6 +94,10 @@ body {
 .editor-ai-thread { display: grid; gap: 10px; max-height: 420px; overflow-y: auto; padding: 4px; }
 .editor-ai-user { justify-self: end; max-width: 85%; padding: 10px 12px; border-radius: 12px 12px 2px 12px; background: #267c63; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
 .editor-ai-memory { display: grid; gap: 10px; border: 1px solid #dce8e5; border-radius: 10px; padding: 12px; background: #f6faf8; }
+.editor-ai-guide { border: 1px solid #d6e8df; border-radius: 9px; padding: 10px; line-height: 1.7; background: white; }
+.editor-ai-guide summary { cursor: pointer; font-weight: 700; }
+.editor-ai-guide ol { padding-left: 22px; margin: 8px 0 0; }
+.editor-fields .editor-ai-connected { color: #167443; font-weight: 700; }
 .editor-ai-memory textarea, .editor-ai-add-rule input { width: 100%; }
 .editor-ai-add-rule { display: grid; gap: 8px; }
 .editor-ai-actions { display: flex; flex-wrap: wrap; gap: 8px; }

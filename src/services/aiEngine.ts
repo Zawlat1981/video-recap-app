@@ -24,10 +24,11 @@ export type LoadHandlers = {
 
 export interface AIEngine {
   readonly info: EngineInfo;
+  isCached(): Promise<boolean>;
   /** Downloads (if needed) and loads the model; resolves when ready to generate. */
   load(handlers: LoadHandlers): Promise<void>;
   /** Runs the Director pipeline. onScript fires with the script; the promise resolves with the updated Story Bible. */
-  generate(input: DirectorInput, onScript: (text: string) => void): Promise<StoryBible>;
+  generate(input: DirectorInput, onScript: (text: string) => void, onWarning?: (message: string) => void): Promise<StoryBible>;
   dispose(): void;
   clearOldCaches(): Promise<string>;
 }

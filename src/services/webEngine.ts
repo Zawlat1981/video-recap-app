@@ -18,6 +18,7 @@ type WorkerMessage =
   | { type: "ready"; workerUrl: string }
   | { type: "result"; text: string }
   | { type: "memory"; storyBible: StoryBible }
+  | { type: "warning"; message: string }
   | { type: "error"; message: string };
 
 const RUNTIME_FILES = ["/ai-runtime/transformers.min.js", "/ai-runtime/ort-wasm-simd-threaded.jsep.mjs", "/ai-runtime/ort-wasm-simd-threaded.jsep.wasm"];
@@ -71,23 +72,30 @@ export function createWebEngine(): AIEngine {
     });
   }
 
-  function generate(input: DirectorInput, onScript: (text: string) => void) {
+  function generate(input: DirectorInput, onScript: (text: string) => void, onWarning?: (message: string) => void) {
     const instance = worker;
     if (!instance) return Promise.reject(new Error("Load the offline AI first."));
     return new Promise<StoryBible>((resolve, reject) => {
       instance.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
         if (worker !== instance) return;
         if (data.type === "result") onScript(data.text);
+        if (data.type === "warning") onWarning?.(data.message);
         if (data.type === "memory") resolve(data.storyBible);
         if (data.type === "error") reject(new Error(data.message));
       };
       instance.onerror = (event) => reject(new Error(`AI worker failed: ${event.message || "Unable to run the offline engine."}`));
-      instance.postMessage({ type: "generate", messages: input.messages, memory: input.memory });
+      instance.postMessage({ type: "generate", ...input });
     });
   }
 
   return {
     info: WEB_INFO,
+    async isCached() {
+      if (!("caches" in window) || !navigator.serviceWorker?.controller) return false;
+      const cache = await caches.open("transformers-cache");
+      const files = ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_q4.onnx"];
+      return (await Promise.all(files.map((file) => cache.match(MODEL_BASE + file)))).every(Boolean);
+    },
     load,
     generate,
     dispose,

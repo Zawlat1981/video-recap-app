@@ -9,6 +9,10 @@ import type { DirectorRules, Memory } from "./aiMemory";
 import { SYSTEM_PROMPT } from "./aiPrompt";
 import { createEngine, detectEngineKind, engineInfo } from "../services/aiEngine";
 import type { AIEngine, EngineKind } from "../services/aiEngine";
+import type { NativeWindow } from "../services/nativeClient";
+import type { AIMode, DirectorInput } from "../services/aiDirector";
+import { GEMINI_KEY, testGeminiKey } from "../services/geminiEngine";
+import { generateHybrid } from "../services/hybridEngine";
 import { addExample, anonymize, buildExample, DATASET_KEY, loadExamples, loadShareOptIn, QUEUE_KEY, saveExamples, saveShareOptIn, toJsonl } from "./aiDataset";
 import type { TrainingExample } from "./aiDataset";
 
@@ -35,6 +39,14 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   const shareRef = useRef(share);
   const messages = memory.chatHistory;
   const [drawer, setDrawer] = useState(false);
+  const [mode, setMode] = useState<AIMode>("director");
+  const [key, setKey] = useState(() => {
+    try { return typeof localStorage === "undefined" ? "" : localStorage.getItem(GEMINI_KEY) || ""; } catch { return ""; }
+  });
+  const [savedKey, setSavedKey] = useState(key);
+  const [keyStatus, setKeyStatus] = useState("");
+  const [testingKey, setTestingKey] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState("");
   const [newRule, setNewRule] = useState("");
   const pending = useRef<ChatMessage | null>(null);
   const threadEnd = useRef<HTMLDivElement>(null);
@@ -148,6 +160,8 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       setStatus("ready");
       setProgress(null);
       setMessage("");
+      const last = memoryRef.current.chatHistory.at(-1);
+      if (last?.role === "user") await runGeneration(last, instance, true);
     } catch (error) {
       if (engine.current !== instance) return;
       setMessage(error instanceof Error ? error.message : String(error));
@@ -155,52 +169,113 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     }
   }
 
-  function receiveScript(text: string) {
+  function receiveScript(text: string, source: "gemini" | "gemma" | "qwen", selectedMode: AIMode) {
     const current = memoryRef.current;
     const userText = pending.current?.content ?? "";
     const isFirst = current.chatHistory.length <= 1;
     pending.current = null;
-    const assistant: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: text, createdAt: timestamp() };
-    const rules = isFirst ? current.directorRules : learnFromUser(current.directorRules, userText);
+    const assistant: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: text, createdAt: timestamp(), source, mode: selectedMode };
+    const rules = selectedMode !== "director" || isFirst ? current.directorRules : learnFromUser(current.directorRules, userText);
     const nextMemory = { ...current, directorRules: rules, chatHistory: [...current.chatHistory, assistant] };
     updateMemory(nextMemory);
-    // A correction followed by a regenerated answer is a high-value training pair.
-    if (rules.lessons !== current.directorRules.lessons) saveExample(nextMemory.chatHistory, assistant.id, rules);
+    if (selectedMode === "director") saveExample(nextMemory.chatHistory, assistant.id, rules);
     setStatus("learning");
   }
 
-  async function generate() {
-    const instance = engine.current;
-    if (!idea.trim() || !instance || status !== "ready") return;
+  async function runGeneration(userMessage: ChatMessage, offline = engine.current, offlineOnly = false) {
     setMessage("");
     setStatus("generating");
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: idea.trim(), createdAt: timestamp() };
     pending.current = userMessage;
-    const next = { ...memoryRef.current, chatHistory: [...memoryRef.current.chatHistory, userMessage] };
-    updateMemory(next);
-    setIdea("");
+    const current = memoryRef.current;
+    const selectedMode = userMessage.mode ?? mode;
+    const input: DirectorInput = { messages: contextMessages(current.chatHistory), memory: { storyBible: current.storyBible, directorRules: current.directorRules }, mode: selectedMode };
+    const activeKey = savedKey || process.env.VITE_GEMINI_API_KEY || "";
     try {
-      const storyBible = await instance.generate(
-        { messages: contextMessages(next.chatHistory), memory: { storyBible: next.storyBible, directorRules: next.directorRules } },
-        (text) => { if (engine.current === instance) receiveScript(text); },
-      );
-      if (engine.current !== instance) return;
+      const storyBible = await generateHybrid({
+        key: activeKey,
+        online: navigator.onLine,
+        offlineOnly,
+        input,
+        onReply: (text, source) => receiveScript(text, source === "gemini" ? "gemini" : kind === "native" ? "gemma" : "qwen", selectedMode),
+        onWarning: setMessage,
+        onFallback: () => {
+          setFallbackNotice("⚠️ Online AI အခမဲ့အကြိမ်ရေ ပြည့်သွားပါသဖြင့် (သို့မဟုတ် အင်တာနက်ပြတ်သွားပါသဖြင့်) Offline AI မှ လုပ်လက်စအလုပ်ကို အလိုအလျောက် ဆက်လက်လုပ်ဆောင်ပေးနေပါသည်...");
+        },
+        offline: async (sameInput, onReply) => {
+          if (!offline) {
+            const instance = createEngine(kind);
+            try {
+              if (!await instance.isCached()) {
+                throw new Error("Offline AI ကို Download / Load နှိပ်ပါ။ သင့်စာကို chat ထဲတွင် သိမ်းထားပါသည်။");
+              }
+              engine.current = instance;
+              setStatus("loading");
+              await instance.load({ onProgress: setProgress, onWarning: setStorageWarning });
+              offline = instance;
+              setStatus("generating");
+            } catch (error) {
+              if (engine.current === instance) resetEngine(instance);
+              else instance.dispose();
+              throw error;
+            }
+          }
+          return offline.generate(sameInput, onReply, setMessage);
+        },
+      });
       updateMemory({ ...memoryRef.current, storyBible });
-      setStatus("ready");
+      setStatus(engine.current ? "ready" : "not-loaded");
     } catch (error) {
-      if (engine.current !== instance) return;
-      if (pending.current) {
-        const failed = pending.current;
-        pending.current = null;
-        updateMemory({ ...memoryRef.current, chatHistory: memoryRef.current.chatHistory.filter((item) => item.id !== failed.id) });
-        setIdea(failed.content);
-      }
       setMessage(error instanceof Error ? error.message : String(error));
-      resetEngine(instance);
+      setStatus(engine.current ? "ready" : "not-loaded");
     }
   }
 
+  function generate() {
+    if (!idea.trim() || busy || status === "loading" || memoryRef.current.chatHistory.at(-1)?.role === "user") return;
+    setFallbackNotice("");
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: idea.trim(), createdAt: timestamp(), mode };
+    updateMemory({ ...memoryRef.current, chatHistory: [...memoryRef.current.chatHistory, userMessage] });
+    setIdea("");
+    void runGeneration(userMessage);
+  }
+
   const busy = status === "generating" || status === "learning";
+  const unfinished = messages.at(-1)?.role === "user" ? messages.at(-1) : undefined;
+
+  async function saveAndTestKey() {
+    const value = key.trim();
+    try {
+      if (value) localStorage.setItem(GEMINI_KEY, value);
+      else localStorage.removeItem(GEMINI_KEY);
+      setSavedKey(value);
+      if (!value && !process.env.VITE_GEMINI_API_KEY) { setKeyStatus("Key ကို ထည့်ပါ။"); return; }
+      setTestingKey(true);
+      setKeyStatus("");
+      await testGeminiKey(value || process.env.VITE_GEMINI_API_KEY || "");
+      setKeyStatus("Connected! (အသုံးပြုရန် အဆင်သင့်ဖြစ်ပါပြီ)");
+    } catch (error) {
+      setKeyStatus(`Key သိမ်းရန် / စစ်ဆေးရန် မအောင်မြင်ပါ: ${error instanceof Error ? error.message : String(error)}`);
+    } finally { setTestingKey(false); }
+  }
+
+  async function pasteKey() {
+    try {
+      setKey((await navigator.clipboard.readText()).trim());
+      setKeyStatus("");
+    } catch (error) {
+      setKeyStatus(`Paste မအောင်မြင်ပါ။ Key ကို ကိုယ်တိုင်ထည့်ပါ။ ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  function openKeyPage() {
+    try {
+      const bridge = (window as unknown as NativeWindow).NativeLLM;
+      if (bridge?.openKeyPage) bridge.openKeyPage();
+      else window.open("https://aistudio.google.com/apikey", "_blank", "noopener,noreferrer");
+    } catch (error) {
+      setKeyStatus(`Google AI Studio ဖွင့်မရပါ: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   function clearChat() {
     if (busy || !memoryRef.current.chatHistory.length) return;
@@ -249,12 +324,30 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   }
 
   return <div className="editor-fields">
+    <div className="editor-ai-actions" role="group" aria-label="AI mode">
+      <button className={mode === "director" ? "editor-primary" : "editor-secondary"} type="button" disabled={busy || status === "loading"} aria-pressed={mode === "director"} onClick={() => setMode("director")}>Film Director</button>
+      <button className={mode === "assistant" ? "editor-primary" : "editor-secondary"} type="button" disabled={busy || status === "loading"} aria-pressed={mode === "assistant"} onClick={() => setMode("assistant")}>General Assistant</button>
+    </div>
     <div className="editor-section-head">
       <button className="editor-secondary" type="button" disabled={busy || !messages.length} onClick={clearChat}><Trash2 size={16} /> Clear Chat Only</button>
       <button className="editor-secondary" type="button" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Brain size={16} /> Memory / Train AI</button>
     </div>
     {drawer && <div className="editor-ai-memory" aria-label="AI Memory & Learned Rules">
-      <p className="editor-hint">ဒီအချက်အလက်များကို ဒီစက်ထဲမှာသာ သိမ်းပြီး generate တိုင်း AI ထံ ထည့်ပေးပါသည်။ ပြင်ဆင်နိုင်ပါသည်။</p>
+      <strong>Gemini API Key (Free from Google AI Studio)</strong>
+      <button className="editor-primary" type="button" onClick={openKeyPage}>1. Key သွားယူရန် (Open Google AI Studio)</button>
+      <details className="editor-ai-guide" open><summary>Key ယူနည်း အဆင့် ၄ ဆင့်</summary>
+        <ol>
+          <li>&quot;Key သွားယူရန်&quot; ခလုတ်ကို နှိပ်ပြီး မိမိ Gmail ဖြင့် ဝင်ပါ (ဘဏ်ကတ် မလိုပါ)။</li>
+          <li>&quot;Create API key&quot; ခလုတ်ပြာကို နှိပ်ပါ (Project မေးပါက Create in new project ကို ရွေးပါ)။</li>
+          <li>ထွက်လာသော AIza... စာသားဘေးမှ &quot;Copy&quot; ခလုတ်ကို နှိပ်ပါ။</li>
+          <li>ဤ App သို့ ပြန်လာပြီး အောက်ပါ &quot;Paste Key&quot; ခလုတ်ကို နှိပ်၍ Save လုပ်ပါ။</li>
+        </ol>
+      </details>
+      <label>Gemini API Key<input type="password" autoComplete="off" value={key} onChange={(event) => { setKey(event.target.value); setKeyStatus(""); }} placeholder="AIza..." /></label>
+      <div className="editor-ai-actions"><button className="editor-secondary" type="button" onClick={() => void pasteKey()}>Paste Key</button><button className="editor-primary" type="button" disabled={testingKey} onClick={() => void saveAndTestKey()}>{testingKey ? "Testing..." : "Save & Test Key"}</button></div>
+      {keyStatus && <p className={keyStatus.startsWith("Connected!") ? "editor-ai-connected" : "editor-message"} role="status">{keyStatus}</p>}
+      <p className="editor-hint">Key ကို ဤစက်တွင် သိမ်းထားပါသည်။ Gemini သုံးလျှင် သင့်စာ၊ chat နှင့် memory ကို Google သို့ ပို့ပါမည်။ မျှဝေထားသော စက်တွင် key မသိမ်းပါနှင့်။</p>
+      <p className="editor-hint">Memory ကို ဒီစက်တွင် သိမ်းပြီး generate တိုင်း ရွေးချယ်ထားသော AI ထံ ထည့်ပေးပါသည်။ ပြင်ဆင်နိုင်ပါသည်။</p>
       {FIELDS.map(([group, key, label]) => <label key={key}>{label}
         <textarea rows={3} maxLength={SECTION_CHARS} disabled={busy} value={memory[group][key as never]} onChange={(event) => editField(group, key, event.target.value)} />
       </label>)}
@@ -271,7 +364,8 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       </div>
       <button className="editor-secondary" type="button" disabled={busy} onClick={resetMemory}><RotateCcw size={16} /> Reset Full Memory</button>
     </div>}
-    <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Not Loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
+    <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Offline not loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
+    {fallbackNotice && <p className="editor-message" role="status">{fallbackNotice}</p>}
     <p>ပထမအကြိမ်တွင် AI model ({Math.round(info.bytes / 1e6)} MB ခန့်၊ {info.description}) download လုပ်ရပါမည်။ ဖုန်း storage လုံလောက်ရန် လိုအပ်ပါသည်။</p>
     <div className="editor-ai-actions">
       <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI ({info.label})</button>
@@ -282,13 +376,14 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       {!messages.length && <p className="editor-hint">Chat history ကို ဒီစက်ထဲမှာသာ သိမ်းထားပါမည်။ ဇာတ်လမ်းအစကို ရေးပြီး ဆက်ရေးခိုင်းနိုင်ပါသည်။</p>}
       {messages.map((item) => item.role === "user"
         ? <div key={item.id} className="editor-ai-user">{item.content}</div>
-        : <div key={item.id} className="editor-ai-output"><div className="editor-section-head"><strong>AI Director</strong><div className="editor-ai-actions"><button className="editor-secondary" type="button" disabled={examples.some((example) => example.id === item.id)} onClick={() => saveExample(memoryRef.current.chatHistory, item.id, memoryRef.current.directorRules)}><ThumbsUp size={16} /> {examples.some((example) => example.id === item.id) ? "Saved" : "Save as Pro Example"}</button><button className="editor-secondary" type="button" onClick={() => void copy(item.content)}><Copy size={16} /> Copy Prompt</button></div></div><pre>{item.content}</pre></div>)}
-      {status === "generating" && <p className="editor-hint" role="status">AI Director is writing...</p>}
-      {status === "learning" && <p className="editor-hint" role="status">AI Director is updating memory...</p>}
+        : <div key={item.id} className="editor-ai-output"><div className="editor-section-head"><strong>{item.mode === "assistant" ? "Assistant" : "AI Director"} {item.source && <span className="editor-badge">{item.source === "gemini" ? "Gemini Online" : item.source === "gemma" ? "Gemma Offline" : "Qwen Offline"}</span>}</strong><div className="editor-ai-actions">{item.mode !== "assistant" && <button className="editor-secondary" type="button" disabled={examples.some((example) => example.id === item.id)} onClick={() => saveExample(memoryRef.current.chatHistory, item.id, memoryRef.current.directorRules)}><ThumbsUp size={16} /> {examples.some((example) => example.id === item.id) ? "Saved" : "Save as Pro Example"}</button>}<button className="editor-secondary" type="button" onClick={() => void copy(item.content)}><Copy size={16} /> Copy</button></div></div><pre>{item.content}</pre></div>)}
+      {status === "generating" && <p className="editor-hint" role="status">AI is writing...</p>}
+      {status === "learning" && <p className="editor-hint" role="status">AI is updating memory...</p>}
       <div ref={threadEnd} />
     </div>
-    <label>Story idea / follow-up (မြန်မာ / English)<textarea rows={4} maxLength={4000} value={idea} onChange={(event) => setIdea(event.target.value)} placeholder="ဇာတ်လမ်းအကြံအစည် သို့မဟုတ် “Write Scene 3 next” ဟု ရေးပါ…" /></label>
-    <button className="editor-primary" type="button" disabled={status !== "ready" || !idea.trim()} onClick={generate}><Sparkles size={16} /> Generate Script &amp; Flow Prompt</button>
+    {unfinished && !busy && status !== "loading" && <button className="editor-secondary" type="button" onClick={() => void runGeneration(unfinished)}>Retry saved message</button>}
+    <label>{mode === "director" ? "Story idea / follow-up" : "Ask your assistant"} (မြန်မာ / Thai / English)<textarea rows={4} maxLength={4000} value={idea} onChange={(event) => setIdea(event.target.value)} placeholder={mode === "director" ? "ဇာတ်လမ်းအကြံအစည် သို့မဟုတ် “Write Scene 3 next” ဟု ရေးပါ…" : "ဘာကူညီပေးရမလဲ..."} /></label>
+    <button className="editor-primary" type="button" disabled={busy || status === "loading" || !!unfinished || !idea.trim()} onClick={generate}><Sparkles size={16} /> {mode === "director" ? "Generate Script & Flow Prompt" : "Ask Assistant"}</button>
     {storageWarning && <p className="editor-message" role="status">{storageWarning}</p>}
     {message && <p className="editor-message" role="status">{message}</p>}
   </div>;
