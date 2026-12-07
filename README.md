@@ -39,6 +39,23 @@ In **Cut & Trim**, set start/end and press **Apply Trim** to preview and export 
 
 The orange timeline shows the pending Start–End range on the source video; changing Start pauses and seeks the preview to that point. **Apply Trim** keeps the selected range, while **Cut Out Range** removes it from the currently applied clip and locally re-encodes the remaining parts into one new clip for preview, further cuts and export. The operation can take time and use substantial memory; the original clip remains unchanged if it fails. **Undo** reverses clip edits one at a time, including add, move, split and delete. Its history is kept in memory only until the tab is reloaded or a new project is started. Re-encoding can reduce quality, and existing subtitle and added audio timings are not adjusted automatically. Wait for the draft save confirmation and keep your original file. Cut ranges and each remaining part must be at least 0.05 seconds; use **Delete Part** to remove a whole clip.
 
+## Native Android app (Capacitor + llama.cpp)
+
+The same UI can be packaged as an Android APK (`com.clipnest.app`). Inside the APK the AI Script tab uses `window.NativeLLM` (Qwen2.5-3B-Instruct Q4_K_M GGUF, ~2.1 GB, run by llama.cpp via `io.github.ljcamargo:llamacpp-kotlin`), so it is not limited by browser RAM. In a normal browser it keeps the 0.5B Transformers.js engine. Director's Memory, Story Bible and the `.jsonl` dataset collector run through the same TypeScript code on both.
+
+```bash
+npm run cap:sync      # build:native (static export to dist/) + cap sync android
+npx cap open android  # then build/run from Android Studio
+```
+
+Requirements: JDK 21, Android SDK 36 and NDK (installed through Android Studio), an arm64-v8a or x86_64 device. The static export excludes `src/app/api` (the legacy backend routes), so those backend-only panels do not work in the APK.
+
+- `src/services/aiEngine.ts` picks the engine (`window.NativeLLM` or Capacitor platform `android` means native). `webEngine.ts`, `nativeEngine.ts` and the shared Director pipeline `aiDirector.ts` live beside it.
+- Bridge contract (`android/app/src/main/java/com/clipnest/app/NativeLLMInterface.java`): JS calls `NativeLLM.request(id, method, argsJson)` with `status | download | load | generate | unload | deleteModel | cancel`; Java replies through `window.NativeLLMCallback(id, kind, payloadJson)` where kind is `progress | token | result | error`.
+- The model is downloaded (resumable, `.part` file) into `getFilesDir()`.
+
+Status: the TypeScript side is built and tested here (including against a mock bridge). The Java/Kotlin/Gradle code could not be compiled or run in this environment (no Android SDK), so it has not been verified on a device.
+
 ## Deploy the legacy backend to Render
 
 The current editor does not use this backend or expose its AI/cloud tools. The following instructions apply only to independent use of the legacy API.

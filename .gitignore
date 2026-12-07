@@ -20,6 +20,8 @@
 # production
 /build
 /public/ai-runtime/
+/dist
+/.native-build/
 
 # misc
 .DS_Store

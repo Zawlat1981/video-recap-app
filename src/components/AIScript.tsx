@@ -1,26 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Brain, Copy, Download, FileDown, Plus, RotateCcw, Sparkles, ThumbsUp, Trash2 } from "lucide-react";
-import { requestPersistentStorage } from "./aiStorage";
 import { contextMessages } from "./aiChat";
 import type { ChatMessage } from "./aiChat";
 import { appendLine, learnFromUser, loadMemory, saveMemory, SECTION_CHARS, emptyMemory } from "./aiMemory";
-import type { DirectorRules, Memory, StoryBible } from "./aiMemory";
+import type { DirectorRules, Memory } from "./aiMemory";
 import { SYSTEM_PROMPT } from "./aiPrompt";
-import { clearOldModelCaches } from "./aiCacheCleanup";
-import { MODEL_BASE, MODEL_BYTES } from "./aiModelConfig";
+import { createEngine, detectEngineKind, engineInfo } from "../services/aiEngine";
+import type { AIEngine, EngineKind } from "../services/aiEngine";
 import { addExample, anonymize, buildExample, DATASET_KEY, loadExamples, loadShareOptIn, QUEUE_KEY, saveExamples, saveShareOptIn, toJsonl } from "./aiDataset";
 import type { TrainingExample } from "./aiDataset";
 
 type Status = "not-loaded" | "loading" | "ready" | "generating" | "learning";
-type WorkerMessage =
-  | { type: "progress"; loaded: number; total: number }
-  | { type: "initializing" }
-  | { type: "ready"; workerUrl: string }
-  | { type: "result"; text: string }
-  | { type: "memory"; storyBible: StoryBible }
-  | { type: "error"; message: string };
 
 const FIELDS = [
   ["storyBible", "characters", "Characters (အမည်၊ ပုံပန်း၊ အဝတ်အစား)"],
@@ -50,11 +42,12 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   const [progress, setProgress] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [storageWarning, setStorageWarning] = useState("");
-  const worker = useRef<Worker | null>(null);
-  const loadId = useRef(0);
+  const engine = useRef<AIEngine | null>(null);
+  const kind = useSyncExternalStore<EngineKind>(() => () => {}, detectEngineKind, () => "web");
+  const info = engineInfo(kind);
   const [awake, setAwake] = useState(false);
 
-  useEffect(() => () => { loadId.current++; worker.current?.terminate(); worker.current = null; }, []);
+  useEffect(() => () => { engine.current?.dispose(); engine.current = null; }, []);
   const needsAwake = status === "loading" || status === "generating" || status === "learning";
   useEffect(() => {
     if (!needsAwake) return;
@@ -134,108 +127,77 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     if (error) setMessage(error);
   }
 
+  function resetEngine(instance: AIEngine) {
+    instance.dispose();
+    engine.current = null;
+    setStatus("not-loaded");
+    setProgress(null);
+  }
+
   async function load() {
-    if (worker.current) return;
-    const id = ++loadId.current;
+    if (engine.current) return;
+    const instance = createEngine(kind);
+    engine.current = instance;
     setStatus("loading");
     setProgress(null);
     setMessage("");
     setStorageWarning("");
     try {
-      const storageResult = await requestPersistentStorage(navigator.storage);
-      if (loadId.current !== id) return;
-      if (storageResult) setStorageWarning(storageResult);
-      if (!navigator.serviceWorker?.controller || !("caches" in window)) {
-        throw new Error("Offline storage is not ready. Open the app online, allow offline setup, then reload.");
-      }
-      for (const path of ["/ai-runtime/transformers.min.js", "/ai-runtime/ort-wasm-simd-threaded.jsep.mjs", "/ai-runtime/ort-wasm-simd-threaded.jsep.wasm"]) {
-        const response = await fetch(path);
-        if (!response.ok || !await caches.match(new URL(path, location.origin).href)) {
-          throw new Error("Offline AI runtime could not be cached. Check storage and internet, then retry.");
-        }
-      }
-      if (loadId.current !== id) return;
-      const instance = new Worker(new URL("./aiScript.worker.ts", import.meta.url), { type: "module" });
-      worker.current = instance;
-      instance.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
-        if (worker.current !== instance) return;
-        if (data.type === "progress") setProgress(data.total > 0 ? Math.min(100, Math.floor(data.loaded / data.total * 100)) : null);
-        if (data.type === "initializing") setProgress(null);
-        if (data.type === "ready") {
-          try {
-            if (!await caches.match(data.workerUrl)) throw new Error("Offline AI worker could not be cached. Check storage and retry.");
-            if (worker.current !== instance) return;
-            setStatus("ready"); setProgress(null); setMessage("");
-          } catch (error) {
-            if (worker.current !== instance) return;
-            setMessage(error instanceof Error ? error.message : String(error));
-            instance.terminate();
-            worker.current = null;
-            setStatus("not-loaded");
-            setProgress(null);
-          }
-        }
-        if (data.type === "result") {
-          const current = memoryRef.current;
-          const userText = pending.current?.content ?? "";
-          const isFirst = current.chatHistory.length <= 1;
-          pending.current = null;
-          const assistant: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: data.text, createdAt: timestamp() };
-          const rules = isFirst ? current.directorRules : learnFromUser(current.directorRules, userText);
-          const nextMemory = { ...current, directorRules: rules, chatHistory: [...current.chatHistory, assistant] };
-          updateMemory(nextMemory);
-          // A correction followed by a regenerated answer is a high-value training pair.
-          if (rules.lessons !== current.directorRules.lessons) saveExample(nextMemory.chatHistory, assistant.id, rules);
-          setStatus("learning");
-        }
-        if (data.type === "memory") {
-          updateMemory({ ...memoryRef.current, storyBible: data.storyBible });
-          setStatus("ready");
-        }
-        if (data.type === "error") {
-          if (pending.current) {
-            const failed = pending.current;
-            pending.current = null;
-            updateMemory({ ...memoryRef.current, chatHistory: memoryRef.current.chatHistory.filter((item) => item.id !== failed.id) });
-            setIdea(failed.content);
-          }
-          setMessage(data.message);
-          instance.terminate();
-          worker.current = null;
-          setStatus("not-loaded");
-          setProgress(null);
-        }
-      };
-      instance.onerror = (event) => {
-        if (worker.current !== instance) return;
-        setMessage(`AI worker failed: ${event.message || "Unable to initialize the offline engine."}`);
-        instance.terminate();
-        worker.current = null;
-        setStatus("not-loaded");
-      };
-      instance.postMessage({ type: "load" });
+      await instance.load({ onProgress: (percent) => { if (engine.current === instance) setProgress(percent); }, onWarning: (warning) => { if (engine.current === instance) setStorageWarning(warning); } });
+      if (engine.current !== instance) return;
+      setStatus("ready");
+      setProgress(null);
+      setMessage("");
     } catch (error) {
-      if (loadId.current === id) {
-        setStatus("not-loaded");
-        setMessage(error instanceof Error ? error.message : String(error));
-      }
+      if (engine.current !== instance) return;
+      setMessage(error instanceof Error ? error.message : String(error));
+      resetEngine(instance);
     }
   }
 
-  function generate() {
-    if (!idea.trim() || !worker.current || status !== "ready") return;
+  function receiveScript(text: string) {
+    const current = memoryRef.current;
+    const userText = pending.current?.content ?? "";
+    const isFirst = current.chatHistory.length <= 1;
+    pending.current = null;
+    const assistant: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: text, createdAt: timestamp() };
+    const rules = isFirst ? current.directorRules : learnFromUser(current.directorRules, userText);
+    const nextMemory = { ...current, directorRules: rules, chatHistory: [...current.chatHistory, assistant] };
+    updateMemory(nextMemory);
+    // A correction followed by a regenerated answer is a high-value training pair.
+    if (rules.lessons !== current.directorRules.lessons) saveExample(nextMemory.chatHistory, assistant.id, rules);
+    setStatus("learning");
+  }
+
+  async function generate() {
+    const instance = engine.current;
+    if (!idea.trim() || !instance || status !== "ready") return;
     setMessage("");
     setStatus("generating");
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: idea.trim(),     createdAt: timestamp() };
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: idea.trim(), createdAt: timestamp() };
     pending.current = userMessage;
     const next = { ...memoryRef.current, chatHistory: [...memoryRef.current.chatHistory, userMessage] };
     updateMemory(next);
     setIdea("");
-    worker.current.postMessage({
-      type: "generate",
-      messages: contextMessages(next.chatHistory),
-      memory: { storyBible: next.storyBible, directorRules: next.directorRules },
-    });
+    try {
+      const storyBible = await instance.generate(
+        { messages: contextMessages(next.chatHistory), memory: { storyBible: next.storyBible, directorRules: next.directorRules } },
+        (text) => { if (engine.current === instance) receiveScript(text); },
+      );
+      if (engine.current !== instance) return;
+      updateMemory({ ...memoryRef.current, storyBible });
+      setStatus("ready");
+    } catch (error) {
+      if (engine.current !== instance) return;
+      if (pending.current) {
+        const failed = pending.current;
+        pending.current = null;
+        updateMemory({ ...memoryRef.current, chatHistory: memoryRef.current.chatHistory.filter((item) => item.id !== failed.id) });
+        setIdea(failed.content);
+      }
+      setMessage(error instanceof Error ? error.message : String(error));
+      resetEngine(instance);
+    }
   }
 
   const busy = status === "generating" || status === "learning";
@@ -267,11 +229,13 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   }
 
   async function clearOldCaches() {
+    const target = engine.current ?? createEngine(kind);
     try {
-      const removed = await clearOldModelCaches(caches, MODEL_BASE);
-      setMessage(removed ? `Old cached model files cleared (${removed}).` : "No old cached models found.");
+      setMessage(await target.clearOldCaches());
     } catch (error) {
       setMessage(`Could not clear old caches. ${error instanceof Error ? error.message : ""}`.trim());
+    } finally {
+      if (target !== engine.current) target.dispose();
     }
   }
 
@@ -308,10 +272,10 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       <button className="editor-secondary" type="button" disabled={busy} onClick={resetMemory}><RotateCcw size={16} /> Reset Full Memory</button>
     </div>}
     <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Not Loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
-    <p>ပထမအကြိမ်တွင် AI model ({Math.round(MODEL_BYTES / 1e6)} MB ခန့်၊ Qwen2.5 0.5B) download လုပ်ရပါမည်။ ဖုန်း storage လုံလောက်ရန် လိုအပ်ပါသည်။</p>
+    <p>ပထမအကြိမ်တွင် AI model ({Math.round(info.bytes / 1e6)} MB ခန့်၊ {info.description}) download လုပ်ရပါမည်။ ဖုန်း storage လုံလောက်ရန် လိုအပ်ပါသည်။</p>
     <div className="editor-ai-actions">
-      <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI (0.5B)</button>
-      <button className="editor-secondary" type="button" disabled={status === "loading" || busy} onClick={() => void clearOldCaches()}><Trash2 size={16} /> Clear Old Cached Models</button>
+      <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI ({info.label})</button>
+      <button className="editor-secondary" type="button" disabled={status === "loading" || busy} onClick={() => void clearOldCaches()}><Trash2 size={16} /> {kind === "native" ? "Delete Downloaded Model" : "Clear Old Cached Models"}</button>
     </div>
     {status === "loading" && <div className="editor-ai-progress"><span>{progress === null ? "Preparing model..." : `Model file: ${progress}%`}</span><span className="editor-hint">{awake ? "Keeping screen awake until download finishes (100%)..." : "Keep this screen on until the download finishes (100%). If it stops, tap Download again to resume."}</span><progress aria-label="AI model download progress" max={100} {...(progress === null ? {} : { value: progress })} /></div>}
     <div className="editor-ai-thread" aria-label="AI Script chat history">

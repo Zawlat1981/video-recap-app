@@ -1,7 +1,6 @@
 import { cacheModelInParts } from "./aiModelParts";
-import { extractionMessages, memoryPrompt, parseBible } from "./aiMemory";
+import { runDirector } from "../services/aiDirector";
 import type { ModelMemory } from "./aiMemory";
-import { SYSTEM_PROMPT } from "./aiPrompt";
 import { MODEL, MODEL_BASE, MODEL_BYTES, MODEL_URL, REVISION } from "./aiModelConfig";
 
 type Transformers = typeof import("@huggingface/transformers");
@@ -92,17 +91,7 @@ self.onmessage = async (event: MessageEvent<{ type: "load" } | GenerateMessage>)
       if (!generator) await load();
     } else {
       const { messages, memory } = event.data;
-      const output = await run([{ role: "system", content: SYSTEM_PROMPT + memoryPrompt(memory) }, ...messages], 700);
-      if (!output) throw new Error("AI returned an empty script. Try another idea.");
-      self.postMessage({ type: "result", text: output });
-      // The script is already delivered; a failed memory update must not discard it.
-      let storyBible = memory.storyBible;
-      try {
-        const lastUser = [...messages].reverse().find((item) => item.role === "user")?.content ?? "";
-        storyBible = parseBible(await run(extractionMessages(storyBible, lastUser, output), 300), storyBible);
-      } catch {
-        // Keep the previous story bible.
-      }
+      const storyBible = await runDirector(run, { messages, memory }, (text) => self.postMessage({ type: "result", text }));
       self.postMessage({ type: "memory", storyBible });
     }
   } catch (error) {
