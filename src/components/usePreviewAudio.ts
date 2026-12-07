@@ -58,7 +58,7 @@ export function usePreviewAudio(music: File | null, voice: Blob | null, musicVol
         continue;
       }
       const position = isMusic && Number.isFinite(audio.duration) && audio.duration > 0 ? time % audio.duration : time;
-      if (Math.abs(audio.currentTime - position) > 0.3) seekAudio(audio, position);
+      if (Math.abs(audio.currentTime - position) > (playing ? 0.3 : 0.01)) seekAudio(audio, position);
       if (!playing) audio.pause();
       else if (audio.paused) void audio.play().catch(() => {
         failed.current.add(audio);

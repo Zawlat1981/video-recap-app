@@ -1083,6 +1083,7 @@ export function LocalEditingStudio() {
                     const clipEnd = currentClip.end ?? duration;
                     if (video.currentTime < currentClip.start) video.currentTime = currentClip.start;
                     else if (currentClip.end !== null && video.currentTime > clipEnd) video.currentTime = clipEnd;
+                    setTime(video.currentTime);
                   }} onPause={() => setPreviewPlaying(false)} onEnded={advancePreview} onError={() => { setPreviewPlaying(false); setMessage("Video preview ကို ဖွင့်မရပါ။"); }} />}
                   {captions.filter((item) => item.text.trim() && timelineTime !== null && timelineTime >= item.start && timelineTime <= item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
                     left: `${item.x}%`, top: `${item.y}%`, width: `${item.width}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px`,
@@ -1165,15 +1166,16 @@ export function LocalEditingStudio() {
             </div>}
             {tool === "audio" && <div className="editor-fields">
               <p>ဂီတ သို့မဟုတ် အသံဖိုင်ထည့်ပါ၊ microphone မှ အသံသွင်းပါ၊ video မှ MP3 ခွဲထုတ်ပါ။</p>
-              <label className="editor-upload"><Upload size={15} /> Choose audio (Voiceover)<input type="file" accept="audio/*" onChange={(event) => setVoice(event.target.files?.[0] ?? null)} /></label>
-              <label>Voice volume ({Math.round(voiceVolume * 100)}%)<input type="range" min="0" max="150" value={Math.round(voiceVolume * 100)} onChange={(event) => setVoiceVolume(Number(event.target.value) / 100)} /></label>
-              <strong>Background Music (နောက်ခံတေးဂီတ)</strong>
-              <label className="editor-upload"><Music size={15} /> + Add background music<input type="file" accept="audio/*" onChange={(event) => setMusic(event.target.files?.[0] ?? null)} /></label>{music && <div>{music.name} <button type="button" onClick={() => setMusic(null)}>Remove</button></div>}
-              <label>BGM volume ({Math.round(musicVolume * 100)}%)<input type="range" min="0" max="100" value={Math.round(musicVolume * 100)} onChange={(event) => setMusicVolume(Number(event.target.value) / 100)} /></label>
-              <p className="editor-hint">Background music သည် video အဆုံးအထိ ထပ်ဖွင့်ပါမည်။ Voiceover နှင့် မူရင်း video အသံကိုလည်း ရောပေးပါမည်။</p>
+              <strong>Main Voiceover / Audio</strong>
+              <label className="editor-upload"><Upload size={15} /> Choose audio (Voiceover)<input type="file" accept="audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) setVoice(file); event.target.value = ""; }} /></label>
               <div className="editor-actions"><button type="button" className="editor-secondary" disabled={busy || recordingPending} onClick={() => void recordVoice()}><Mic size={16} /> {recording ? "Stop recording" : "Record voiceover"}</button>{voice && <button type="button" className="editor-secondary" onClick={() => setVoice(null)}>Remove voiceover</button>}
                 <button type="button" className="editor-secondary" disabled={!currentClip || !!currentClip.photo || busy} onClick={() => void render(true)}><Download size={16} /> Extract MP3</button></div>
-              {voice && <small>Voice recording ready</small>}
+              {voice && <small>{voice instanceof File ? voice.name : "Voice recording ready"}</small>}
+              <label>Voice Volume ({Math.round(voiceVolume * 100)}%)<input type="range" min="0" max="150" value={Math.round(voiceVolume * 100)} onChange={(event) => setVoiceVolume(Number(event.target.value) / 100)} /></label>
+              <strong>Background Music (နောက်ခံတေးဂီတ)</strong>
+              <label className="editor-upload"><Music size={15} /> + Add Background Music<input type="file" accept="audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) setMusic(file); event.target.value = ""; }} /></label>{music && <div>{music.name} <button type="button" onClick={() => setMusic(null)}>Remove</button></div>}
+              <label>Background Music Volume ({Math.round(musicVolume * 100)}%)<input type="range" min="0" max="100" value={Math.round(musicVolume * 100)} onChange={(event) => setMusicVolume(Number(event.target.value) / 100)} /></label>
+              <p className="editor-hint">Background music သည် video အဆုံးအထိ ထပ်ဖွင့်ပါမည်။ Voiceover နှင့် မူရင်း video အသံကိုလည်း ရောပေးပါမည်။</p>
             </div>}
             {tool === "export" && <div className="editor-fields">
               <p>အရောင်နှင့် output အရွယ်အစားရွေးပြီး ဒီစက်ပေါ်မှာပဲ MP4 ထုတ်ပါ။</p>
