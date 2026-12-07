@@ -15,6 +15,8 @@ Run frontend checks with `npm run lint`, `npx tsc --noEmit`, and `npm run build`
 
 ## Use on Vercel and mobile
 
+In **Merge Clips**, add photos and videos together, reorder or replace them, and set each photo to 1–120 seconds with optional Smooth Zoom. Photos use a centered cover crop matching the export aspect ratio. Preview continues to the next clip and synchronizes added music, voice and captions when preceding clip durations are available; the global speed also affects photo duration. Export timing is limited to the selected frame rate. Photo settings and files are saved in the draft. Image decoding depends on browser support, and mixed photo exports use the CPU compatibility renderer, which may be slow or memory-intensive on phones.
+
 Visit the deployed site online first and allow its offline assets to cache. Afterwards, the editor and FFmpeg engine can run without an internet connection in a compatible browser. The desktop sidebar and mobile bottom bar switch between the editing tools.
 
 The service worker checks the network first for the app shell and static assets, falling back to the last cached copy when the network is unavailable. API responses are not cached. When an updated worker is ready, use the Refresh button after saving your draft and finishing any export; refreshing cancels an active export. The LOCAL label describes on-device editing, not network connectivity. The offline banner reflects the browser's network status, which may not detect every internet outage.

@@ -6,11 +6,15 @@ import type { FFFSType } from "@ffmpeg/ffmpeg";
 import { fetchFile } from "@ffmpeg/util";
 import { Clapperboard, Download, Film, GripVertical, Mic, Music, Plus, RefreshCw, Scissors, Settings2, Sparkles, Type, Upload, X, ChevronDown, ChevronUp } from "lucide-react";
 import { AIScript } from "./AIScript";
-import { clearDraft, clearExport, loadDraft, loadExport, mediaFor, moveProjectClip, replaceProjectClip, saveDraft, saveExport } from "./editorDraft";
+import { clearDraft, clearExport, createProjectClip, loadDraft, loadExport, mediaFor, moveProjectClip, replaceProjectClip, saveDraft, saveExport, validPhotoDuration } from "./editorDraft";
 import type { Caption, Clip, EditorProject, Filter, Ratio, Resolution } from "./editorDraft";
 import { exportProgress as calculateExportProgress } from "./exportProgress";
 import { renderHardwareVideo } from "./hardwareExport";
 import { tryStreamCopy } from "./safeStreamCopy";
+import { PhotoPreview } from "./PhotoPreview";
+import { photoAsPng, photoVideoFilter } from "./photoClip";
+import { previewTimelineTime } from "./previewTimeline";
+import { usePreviewAudio } from "./usePreviewAudio";
 
 type Tool = "cut" | "merge" | "text" | "audio" | "export" | "ai";
 type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }[] };
@@ -149,6 +153,8 @@ export function LocalEditingStudio() {
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<{ id: string; url: string } | null>(null);
   const [time, setTime] = useState(0);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewDurations, setPreviewDurations] = useState<Map<string, number>>(() => new Map());
   const [draftState, setDraftState] = useState<"loading" | "ready" | "error" | "clearing">("loading");
   const [saveStatus, setSaveStatus] = useState("");
   const [exportProgress, setExportProgress] = useState<number | null>(null);
@@ -167,6 +173,7 @@ export function LocalEditingStudio() {
   const fontRequest = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const previewingTrimStart = useRef(false);
+  const autoPlayNext = useRef(false);
   const clipList = useRef<HTMLOListElement | null>(null);
   const drag = useRef<{ id: string; target: string; pointerId: number; x: number; y: number; frame: number } | null>(null);
   const [dragTarget, setDragTarget] = useState<string | null>(null);
@@ -180,6 +187,28 @@ export function LocalEditingStudio() {
     Number.isFinite(rangeFrom) && Number.isFinite(rangeTo) &&
     rangeFrom >= (currentClip.rangeStart ?? 0) && rangeTo <= Math.min(currentClip.rangeEnd ?? duration, duration) &&
     rangeFrom < rangeTo;
+  const timelineTime = previewTimelineTime(clips, selected, time, speed, previewDurations);
+  usePreviewAudio(music, voice, previewPlaying && !busy, timelineTime, setMessage);
+
+  useEffect(() => {
+    const pending: { video: HTMLVideoElement; url: string }[] = [];
+    for (const clip of clips) {
+      if (clip.photo || clip.end !== null) continue;
+      const video = document.createElement("video");
+      const url = URL.createObjectURL(clip.file);
+      pending.push({ video, url });
+      video.preload = "metadata";
+      video.onloadedmetadata = () => {
+        const length = video.duration;
+        if (Number.isFinite(length) && length > 0) setPreviewDurations((existing) => {
+          if (existing.get(clip.id) === length) return existing;
+          const next = new Map(existing); next.set(clip.id, length); return next;
+        });
+      };
+      video.src = url;
+    }
+    return () => pending.forEach(({ video, url }) => { video.onloadedmetadata = null; video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url); });
+  }, [clips]);
 
   function updateCaption(update: Partial<Caption>) {
     setCaptions((existing) => existing.map((item, index) => index === captionIndex ? { ...item, ...update } : item));
@@ -253,12 +282,16 @@ export function LocalEditingStudio() {
     const url = URL.createObjectURL(currentClip.file);
     const timer = window.setTimeout(() => {
       previewingTrimStart.current = false;
-      setPreview({ id: currentClip.id, url }); setDuration(0); setTime(currentClip.start);
+      setPreview({ id: currentClip.id, url }); setDuration(currentClip.photo?.duration ?? 0); setTime(currentClip.start);
       setTrimStartText(String(currentClip.start));
       setTrimEndText(currentClip.end === null ? "" : String(currentClip.end));
     }, 0);
     return () => { window.clearTimeout(timer); URL.revokeObjectURL(url); };
-  }, [currentClip?.id, currentClip?.file, currentClip?.start, currentClip?.end]);
+  }, [currentClip?.id, currentClip?.file, currentClip?.start, currentClip?.end, currentClip?.photo?.duration]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = speed;
+  }, [speed, currentClip?.id]);
 
   useEffect(() => () => {
     if (recorder.current?.state === "recording") recorder.current.stop();
@@ -341,10 +374,7 @@ export function LocalEditingStudio() {
   function addClips(files: FileList | null) {
     if (!files?.length) return;
     rememberClips();
-    const next = Array.from(files).map((file) => {
-      const id = crypto.randomUUID();
-      return { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
-    });
+    const next = Array.from(files).map((file) => createProjectClip(file, crypto.randomUUID()));
     setClips((existing) => [...existing, ...next]);
     setMessage("");
   }
@@ -417,8 +447,23 @@ export function LocalEditingStudio() {
     setSelected((current) => Math.max(0, current > index ? current - 1 : current === index ? Math.min(index, clips.length - 2) : current));
   }
 
+  function updatePhoto(index: number, update: { duration?: number; zoom?: boolean }) {
+    const clip = clips[index];
+    if (!clip?.photo) return;
+    const photo = { ...clip.photo, ...update };
+    if (photo.duration === clip.photo.duration && photo.zoom === clip.photo.zoom) return;
+    rememberClips();
+    setClips((items) => items.map((item, i) => i === index ? { ...item, photo, end: photo.duration, rangeEnd: photo.duration } : item));
+  }
+
+  function advancePreview() {
+    if (autoPlayNext.current || selected >= clips.length - 1) return;
+    autoPlayNext.current = true;
+    setSelected(selected + 1);
+  }
+
   function applyTrim() {
-    if (!currentClip || !Number.isFinite(duration) || duration <= 0) {
+    if (!currentClip || currentClip.photo || !Number.isFinite(duration) || duration <= 0) {
       setMessage("Video ကြာချိန်ကို မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။");
       return;
     }
@@ -456,7 +501,7 @@ export function LocalEditingStudio() {
 
   async function cutOutRange() {
     if (busy) return;
-    if (!currentClip || !Number.isFinite(duration) || duration <= 0) {
+    if (!currentClip || currentClip.photo || !Number.isFinite(duration) || duration <= 0) {
       setMessage("Video ကြာချိန်ကို မဖတ်ရသေးပါ။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။");
       return;
     }
@@ -515,7 +560,7 @@ export function LocalEditingStudio() {
   }
 
   function splitAtPlayhead() {
-    if (!currentClip || !Number.isFinite(time)) return;
+    if (!currentClip || currentClip.photo || !Number.isFinite(time)) return;
     const clipEnd = currentClip.end ?? duration;
     const splitTime = time;
     if (splitTime <= currentClip.start + 0.05 || splitTime >= clipEnd - 0.05) {
@@ -613,7 +658,11 @@ export function LocalEditingStudio() {
 
   async function render(extractAudio = false) {
     if (!clips.length || busy) return;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end > duration) {
+    if (extractAudio && currentClip?.photo) {
+      setMessage("ဓာတ်ပုံတွင် audio မပါပါ။");
+      return;
+    }
+    if (!currentClip.photo && (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end > duration)) {
       setMessage("Trim start/end ကို video ကြာချိန်အတွင်း မှန်ကန်စွာ ရွေးပါ။");
       return;
     }
@@ -651,7 +700,12 @@ export function LocalEditingStudio() {
       await loadEngine(ffmpeg);
       checkCancelled();
       const selectedClips = extractAudio ? [currentClip] : clips;
-      const inputs = selectedClips.map((clip, i) => ({ name: `clip${i}`, data: clip.file }));
+      const [width, height] = dimensions(ratio, resolution);
+      const inputs: { name: string; data: Blob }[] = [];
+      for (const [i, clip] of selectedClips.entries()) {
+        checkCancelled();
+        inputs.push({ name: clip.photo ? `clip${i}.png` : `clip${i}`, data: clip.photo ? await photoAsPng(clip.file, width, height) : clip.file });
+      }
       if (!extractAudio && music) inputs.push({ name: "music", data: music });
       if (!extractAudio && voice) inputs.push({ name: "voice", data: new File([voice], "voice", { type: voice.type }) });
       await ffmpeg.createDir("/inputs");
@@ -660,7 +714,8 @@ export function LocalEditingStudio() {
       for (let i = 0; i < selectedClips.length; i++) {
         checkCancelled();
         setMessage(`Video ${i + 1}/${selectedClips.length} ကို ပြင်ဆင်နေပါတယ်…`);
-        infos.push(await probe(ffmpeg, `/inputs/clip${i}`, i));
+        const photo = selectedClips[i].photo;
+        infos.push(photo ? { duration: photo.duration, audio: false } : await probe(ffmpeg, `/inputs/clip${i}`, i));
       }
       if (extractAudio) {
         if (!infos[0].audio) throw new Error("ဒီ video ထဲမှာ အသံမပါပါ။");
@@ -669,9 +724,11 @@ export function LocalEditingStudio() {
         if (typeof data === "string") throw new Error("Audio output is invalid.");
         download(new Blob([new Uint8Array(data)], { type: "audio/mpeg" }), "clipnest-audio.mp3");
       } else {
-        const [width, height] = dimensions(ratio, resolution);
         const args: string[] = [];
-        selectedClips.forEach((_, i) => args.push("-i", `/inputs/clip${i}`));
+        selectedClips.forEach((clip, i) => {
+          if (clip.photo) args.push("-loop", "1", "-framerate", String(fps), "-i", `/inputs/clip${i}.png`);
+          else args.push("-i", `/inputs/clip${i}`);
+        });
         let nextInput = selectedClips.length;
         const musicIndex = music ? nextInput++ : -1;
         const voiceIndex = voice ? nextInput++ : -1;
@@ -687,7 +744,9 @@ export function LocalEditingStudio() {
           const to = Math.min(selectedClips[i].end ?? info.duration, info.duration);
           const length = to - from;
           if (from < 0 || !Number.isFinite(from) || !Number.isFinite(to) || length <= 0) throw new Error(`Clip ${i + 1} has an invalid trim range.`);
-          filters.push(`[${i}:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps},format=yuv420p[v${i}]`);
+          filters.push(selectedClips[i].photo
+            ? photoVideoFilter(i, selectedClips[i], width, height, fps)
+            : `[${i}:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps},format=yuv420p[v${i}]`);
           const audioFilter = info.audio
             ? `[${i}:a]atrim=start=${from}:end=${to},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${length}[a${i}]`
             : `anullsrc=r=48000:cl=stereo,atrim=duration=${length}[a${i}]`;
@@ -775,7 +834,8 @@ export function LocalEditingStudio() {
         args.push("-filter_complex", filters.join(";"), "-map", videoOutput, "-map", audioOutput, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-threads", "1", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "output.mp4");
         let exportComplete = false;
         const unadjusted = brightness === 100 && contrast === 100 && saturation === 100 && filter === "none";
-        if (unadjusted && speed === 1 && !overlays.length && !music && !voice) {
+        const hasPhotos = selectedClips.some((clip) => !!clip.photo);
+        if (!hasPhotos && unadjusted && speed === 1 && !overlays.length && !music && !voice) {
           try {
             setExportMode("Checking Fast Stream Copy");
             setMessage("Clip compatibility ကို စစ်နေပါတယ်…");
@@ -786,7 +846,7 @@ export function LocalEditingStudio() {
             console.warn("Stream copy failed; switching to re-encoding:", error);
           }
         }
-        if (!exportComplete) {
+        if (!exportComplete && !hasPhotos) {
           try {
             setExportMode("WebCodecs Hardware Preferred Mode");
             setMessage("WebCodecs ဖြင့် video render လုပ်နေပါတယ်…");
@@ -896,11 +956,12 @@ export function LocalEditingStudio() {
           <section className="editor-preview-card" aria-label="Video preview">
             <fieldset className="editor-controls" disabled={busy}>
             <div className="editor-section-head"><div><span className="editor-kicker">YOUR WORKSPACE</span><h1>Video preview</h1></div>
-              <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change video" : "Choose video"}<input type="file" accept="video/*,.mkv" onChange={(event) => { replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
+              <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change clip" : "Choose video or photo"}<input type="file" accept="video/*,image/*,.mkv" onChange={(event) => { autoPlayNext.current = false; replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
             </div>
-            <div className="editor-preview">
+            <div className="editor-preview" style={currentClip?.photo ? { aspectRatio: ratio.replace(":", " / ") } : undefined}>
               {preview && currentClip && preview.id === currentClip.id ? (
                 <>
+                  {currentClip.photo ? <PhotoPreview key={`${currentClip.id}:${currentClip.photo.duration}`} url={preview.url} duration={currentClip.photo.duration} zoom={currentClip.photo.zoom} speed={speed} autoPlay={autoPlayNext.current} colorFilter={colorPreview} onPlayback={setPreviewPlaying} onTime={(position) => { autoPlayNext.current = false; setTime(position); }} onFinish={advancePreview} onError={() => setMessage("ဓာတ်ပုံကို ဖွင့်မရပါ။ အခြားဖိုင်တစ်ခု ရွေးပါ။")} /> :
                   <video ref={videoRef} key={currentClip.id} src={preview.url} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => {
                     const length = event.currentTarget.duration;
                     if (Number.isFinite(length)) {
@@ -916,9 +977,16 @@ export function LocalEditingStudio() {
                       }
                       if (currentClip.start > 0) event.currentTarget.currentTime = currentClip.start;
                     }
+                    event.currentTarget.playbackRate = speed;
+                    if (autoPlayNext.current) {
+                      autoPlayNext.current = false;
+                      void event.currentTarget.play().catch(() => setMessage("နောက် clip ကို ဖွင့်ရန် Play နှိပ်ပါ။"));
+                    }
                   }} onPlay={(event) => {
                     previewingTrimStart.current = false;
                     const video = event.currentTarget;
+                    video.playbackRate = speed;
+                    setPreviewPlaying(true);
                     if (video.currentTime < currentClip.start || (currentClip.end !== null && video.currentTime >= currentClip.end)) {
                       video.currentTime = currentClip.start;
                     }
@@ -927,8 +995,10 @@ export function LocalEditingStudio() {
                     if (previewingTrimStart.current && video.paused) { setTime(video.currentTime); return; }
                     const clipEnd = currentClip.end ?? duration;
                     if (currentClip.end !== null && video.currentTime >= clipEnd) {
+                      const wasPlaying = !video.paused;
                       video.pause();
                       video.currentTime = clipEnd;
+                      if (wasPlaying) advancePreview();
                     }
                     if (video.currentTime < currentClip.start) video.currentTime = currentClip.start;
                     setTime(video.currentTime);
@@ -938,8 +1008,8 @@ export function LocalEditingStudio() {
                     const clipEnd = currentClip.end ?? duration;
                     if (video.currentTime < currentClip.start) video.currentTime = currentClip.start;
                     else if (currentClip.end !== null && video.currentTime > clipEnd) video.currentTime = clipEnd;
-                  }} />
-                  {captions.filter((item) => item.text.trim() && time >= item.start && time <= item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
+                  }} onPause={() => setPreviewPlaying(false)} onEnded={advancePreview} onError={() => { setPreviewPlaying(false); setMessage("Video preview ကို ဖွင့်မရပါ။"); }} />}
+                  {captions.filter((item) => item.text.trim() && timelineTime !== null && timelineTime >= item.start && timelineTime <= item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
                     left: `${item.x}%`, top: `${item.y}%`, width: `${item.width}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px`,
                     WebkitTextStroke: item.outline ? `${outlineWidthForFont(item.size, item.outlineWidth, Math.min(36, item.size / 1.5))}px ${item.outlineColor}` : "0 transparent",
                     textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
@@ -950,7 +1020,8 @@ export function LocalEditingStudio() {
               ) : <div className="editor-empty"><Film size={34} /><strong>သင့် video ကို ရွေးပါ</strong><small>Video ဖိုင်များကို ဒီစက်ပေါ်မှာပဲ တည်းဖြတ်ပါတယ်။</small></div>}
             </div>
             {currentClip && <div className="editor-file">{currentClip.file.name} <span>{duration ? `${duration.toFixed(2)} sec` : ""}</span></div>}
-            {tool === "cut" && currentClip && duration > 0 && <div className="editor-trim-range">
+            {currentClip && timelineTime === null && <p className="editor-hint">Preview timing အတွက် အရင် video ၏ ကြာချိန်ကို ဖတ်ရန် စောင့်ပါ။ Audio နှင့် စာတန်း preview ခေတ္တရပ်ထားပါသည်။</p>}
+            {tool === "cut" && currentClip && !currentClip.photo && duration > 0 && <div className="editor-trim-range">
               <div className="editor-trim-range-label"><strong>Selected range</strong><span>{validRange ? `${rangeFrom.toFixed(2)}–${rangeTo.toFixed(2)} sec` : "Start / End အချိန် မှန်ကန်စွာ ရွေးပါ"}</span></div>
               <div className="editor-trim-track" role="img" aria-label={validRange ? `Selected range ${rangeFrom.toFixed(2)} to ${rangeTo.toFixed(2)} seconds of ${duration.toFixed(2)} seconds` : "No valid range selected"}>
                 {validRange && <div className="editor-trim-highlight" style={{ left: `${rangeFrom / duration * 100}%`, width: `${(rangeTo - rangeFrom) / duration * 100}%` }} />}
@@ -967,15 +1038,16 @@ export function LocalEditingStudio() {
             {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} />}
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
-              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>
-                <label>End (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimEndText} onChange={(event) => setTrimEndText(event.target.value)} /></label>
+              {currentClip?.photo && <p className="editor-hint">ဓာတ်ပုံကြာချိန်ကို Merge Clips တွင် ပြင်ပါ။</p>}
+              <div className="editor-field-grid"><label>Start (seconds)<input type="number" disabled={!!currentClip?.photo} min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>
+                <label>End (seconds)<input type="number" disabled={!!currentClip?.photo} min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimEndText} onChange={(event) => setTrimEndText(event.target.value)} /></label>
                 <label>Speed<select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={1.5}>1.5×</option><option value={2}>2×</option></select></label></div>
-              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration || recording || recordingPending} onClick={() => void cutOutRange()}>Cut Out Range (သတ်မှတ်အပိုင်း ဖြတ်ထုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!clipHistory.length} onClick={undoClipEdit}>Undo (နောက်ပြန်ဆုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!currentClip || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
+              <div className="editor-actions"><button type="button" className="editor-primary" disabled={!currentClip || !!currentClip.photo || !duration} onClick={applyTrim}>Apply Trim</button><button type="button" className="editor-secondary" disabled={!currentClip || !!currentClip.photo || !duration || recording || recordingPending} onClick={() => void cutOutRange()}>Cut Out Range (သတ်မှတ်အပိုင်း ဖြတ်ထုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!clipHistory.length} onClick={undoClipEdit}>Undo (နောက်ပြန်ဆုတ်မည်)</button><button type="button" className="editor-secondary" disabled={!currentClip || !!currentClip.photo || !duration} onClick={splitAtPlayhead}>Split Clip</button><button type="button" className="editor-secondary" disabled={!currentClip} onClick={() => removeClip(selected)}>Delete Part</button></div>
               <p className="editor-hint">Apply Trim ပြီးမှ Preview နှင့် Export တွင် အသုံးပြုပါမည်။ Undo သည် ဤ tab ဖွင့်ထားစဉ် clip ပြင်ဆင်မှုများကို တစ်ဆင့်ချင်း ပြန်ဆုတ်ပါမည်။ Split Clip သည် လက်ရှိ playback နေရာတွင် ခွဲပြီး Delete Part သည် ရွေးထားသောအပိုင်းကို ဖယ်ရှားပါမည်။ Speed သည် video အားလုံးအတွက် ဖြစ်သည်။</p>
             </div>}
             {tool === "merge" && <div className="editor-fields">
-              <p>Video များထည့်ပြီး အပေါ်/အောက် ရွှေ့ကာ အစီအစဉ်ပြောင်းပါ။</p>
-              <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,.mkv" multiple onChange={(event) => { addClips(event.target.files); event.target.value = ""; }} /></label>
+              <p>Video နှင့် ဓာတ်ပုံများထည့်ပြီး အပေါ်/အောက် ရွှေ့ကာ အစီအစဉ်ပြောင်းပါ။</p>
+              <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,image/*,.mkv" multiple onChange={(event) => { addClips(event.target.files); event.target.value = ""; }} /></label>
               <ol className="editor-clip-list" ref={clipList}>{clips.map((clip, index) => <li key={clip.id} data-clip-id={clip.id} className={dragTarget === clip.id ? "editor-clip-drop-target" : undefined}>
                 <button className="editor-clip-drag" type="button" aria-label={`Drag clip ${index + 1}: ${clip.file.name}`} title="Drag to reorder" disabled={clips.length < 2}
                   onPointerDown={(event) => startClipDrag(event, clip.id)}
@@ -983,12 +1055,22 @@ export function LocalEditingStudio() {
                   onPointerUp={(event) => finishClipDrag(event, false)}
                   onPointerCancel={(event) => finishClipDrag(event, true)}
                   onLostPointerCapture={(event) => finishClipDrag(event, true)}><GripVertical size={18} /></button>
-                <button className="editor-clip-select" type="button" onClick={() => setSelected(index)} aria-pressed={selected === index}>{index + 1}. {clip.file.name} ({clip.start.toFixed(2)}–{clip.end === null ? "full" : clip.end.toFixed(2)}s)</button>
+                <button className="editor-clip-select" type="button" onClick={() => { if (index !== selected) { autoPlayNext.current = false; setPreviewPlaying(false); setSelected(index); } }} aria-pressed={selected === index}>{index + 1}. {clip.file.name} ({clip.photo ? `${clip.photo.duration}s photo` : `${clip.start.toFixed(2)}–${clip.end === null ? "full" : clip.end.toFixed(2)}s`})</button>
                 <label className="editor-clip-position">Position<select aria-label={`Move clip ${index + 1}: ${clip.file.name} to position`} value={index} onChange={(event) => moveClip(index, Number(event.target.value))}>{clips.map((item, position) => <option key={item.id} value={position}>{position + 1}</option>)}</select></label>
-                <label className="editor-clip-replace" title="Replace clip"><RefreshCw size={18} /><input type="file" accept="video/*,.mkv" aria-label={`Replace clip ${index + 1}: ${clip.file.name}`} onChange={(event) => { replaceClip(event.target.files?.[0], clip.id); event.target.value = ""; }} /></label>
+                <label className="editor-clip-replace" title="Replace clip"><RefreshCw size={18} /><input type="file" accept="video/*,image/*,.mkv" aria-label={`Replace clip ${index + 1}: ${clip.file.name}`} onChange={(event) => { autoPlayNext.current = false; replaceClip(event.target.files?.[0], clip.id); event.target.value = ""; }} /></label>
                 <button type="button" onClick={() => moveClip(index, index - 1)} disabled={index === 0} aria-label={`Move ${clip.file.name} up`}><ChevronUp size={18} /></button>
                 <button type="button" onClick={() => moveClip(index, index + 1)} disabled={index === clips.length - 1} aria-label={`Move ${clip.file.name} down`}><ChevronDown size={18} /></button>
                 <button type="button" onClick={() => removeClip(index)} aria-label={`Remove ${clip.file.name}`}><X size={18} /></button>
+                {clip.photo && <div className="editor-photo-options">
+                  <label>Duration (seconds)<input key={`${clip.id}:${clip.photo.duration}`} type="number" min="1" max="120" step="0.1" defaultValue={clip.photo.duration} aria-label={`Duration for ${clip.file.name}`} onBlur={(event) => {
+                    const value = Number(event.currentTarget.value);
+                    if (!event.currentTarget.value.trim() || !validPhotoDuration(value)) {
+                      event.currentTarget.value = String(clip.photo!.duration);
+                      setMessage("ဓာတ်ပုံကြာချိန်ကို 1 မှ 120 စက္ကန့်အတွင်း ရွေးပါ။");
+                    } else { updatePhoto(index, { duration: value }); setMessage(""); }
+                  }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+                  <label className="editor-photo-zoom"><input type="checkbox" checked={clip.photo.zoom} onChange={(event) => updatePhoto(index, { zoom: event.target.checked })} /> Smooth Zoom (Ken Burns)</label>
+                </div>}
               </li>)}</ol>
               <p className="editor-hint">Export လုပ်ချိန်တွင် clip အားလုံးကို ဤအစီအစဉ်အတိုင်း ဆက်ပါမယ်။</p>
               <p className="editor-hint">Project နှင့် video ဖိုင်အားလုံးကို ဤ browser တွင် auto-save လုပ်ပါမည်။</p>
@@ -1010,7 +1092,7 @@ export function LocalEditingStudio() {
               <p>ဂီတ သို့မဟုတ် အသံဖိုင်ထည့်ပါ၊ microphone မှ အသံသွင်းပါ၊ video မှ MP3 ခွဲထုတ်ပါ။</p>
               <label className="editor-upload"><Music size={15} /> Choose audio<input type="file" accept="audio/*" onChange={(event) => setMusic(event.target.files?.[0] ?? null)} /></label>{music && <div>{music.name} <button type="button" onClick={() => setMusic(null)}>Remove</button></div>}
               <div className="editor-actions"><button type="button" className="editor-secondary" disabled={busy || recordingPending} onClick={() => void recordVoice()}><Mic size={16} /> {recording ? "Stop recording" : "Record voiceover"}</button>{voice && <button type="button" className="editor-secondary" onClick={() => setVoice(null)}>Remove recording</button>}
-                <button type="button" className="editor-secondary" disabled={!currentClip || busy} onClick={() => void render(true)}><Download size={16} /> Extract MP3</button></div>
+                <button type="button" className="editor-secondary" disabled={!currentClip || !!currentClip.photo || busy} onClick={() => void render(true)}><Download size={16} /> Extract MP3</button></div>
               {voice && <small>Voice recording ready</small>}
             </div>}
             {tool === "export" && <div className="editor-fields">

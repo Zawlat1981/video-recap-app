@@ -1,8 +1,20 @@
-export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null };
+export type PhotoSettings = { duration: number; zoom: boolean };
+export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null; photo?: PhotoSettings };
 export type ClipState = { clips: Clip[]; selected: number };
 
+export function validPhotoDuration(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 120;
+}
+
+export function createProjectClip(file: File, id: string): Clip {
+  const isImage = file.type.startsWith("image/") || (!file.type && /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name));
+  return isImage
+    ? { id, sourceId: id, file, start: 0, end: 5, rangeStart: 0, rangeEnd: 5, photo: { duration: 5, zoom: false } }
+    : { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
+}
+
 export function replaceProjectClip(state: ClipState, id: string | undefined, file: File, newId: string): ClipState | null {
-  const replacement: Clip = { id: newId, sourceId: newId, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
+  const replacement = createProjectClip(file, newId);
   if (!id && state.clips.length === 0) return { clips: [replacement], selected: 0 };
   const index = state.clips.findIndex((clip) => clip.id === id);
   if (index < 0) return null;
@@ -75,6 +87,12 @@ function validStoredProject(value: unknown): value is StoredProject {
     if (clip.sourceId !== undefined && typeof clip.sourceId !== "string") return false;
     if (clip.rangeStart !== undefined && !number(clip.rangeStart)) return false;
     if (clip.rangeEnd !== undefined && clip.rangeEnd !== null && !number(clip.rangeEnd)) return false;
+    if (clip.photo !== undefined) {
+      if (!clip.photo || typeof clip.photo !== "object") return false;
+      const photo = clip.photo as Record<string, unknown>;
+      if (!validPhotoDuration(photo.duration) || typeof photo.zoom !== "boolean" ||
+        clip.start !== 0 || clip.end !== photo.duration) return false;
+    }
     ids.add(clip.id);
     return true;
   });

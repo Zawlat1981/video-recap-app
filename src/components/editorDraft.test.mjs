@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { moveProjectClip, replaceProjectClip } from "./editorDraft.ts";
+import { createProjectClip, moveProjectClip, replaceProjectClip, validPhotoDuration } from "./editorDraft.ts";
 
 const clip = (id) => ({ id, sourceId: id, file: new File([id], `${id}.mp4`), start: 1, end: 2, rangeStart: 1, rangeEnd: 2 });
 const ids = (state) => state.clips.map((item) => item.id);
@@ -30,4 +30,19 @@ test("moving to a position keeps the selected clip selected in both directions",
   assert.equal(selected.selected, 3);
   assert.equal(moveProjectClip(state, 0, 0), null);
   assert.equal(moveProjectClip(state, 4, 0), null);
+});
+
+test("images are initialized as photo clips and replacement resets photo settings", () => {
+  const photo = new File(["image"], "photo.jpg", { type: "image/jpeg" });
+  const created = createProjectClip(photo, "p");
+  assert.deepEqual(created.photo, { duration: 5, zoom: false });
+  assert.equal(created.end, 5);
+  const video = new File(["video"], "video.mp4", { type: "video/mp4" });
+  assert.equal(replaceProjectClip({ clips: [created], selected: 0 }, "p", video, "v").clips[0].photo, undefined);
+  assert.ok(createProjectClip(new File(["x"], "photo.PNG"), "p2").photo);
+});
+
+test("photo durations accept 1 through 120 seconds", () => {
+  for (const value of [1, 1.5, 5, 15, 25, 30, 120]) assert.equal(validPhotoDuration(value), true);
+  for (const value of [0, 121, NaN, "5"]) assert.equal(validPhotoDuration(value), false);
 });
