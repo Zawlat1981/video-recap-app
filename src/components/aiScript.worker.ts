@@ -9,7 +9,8 @@ Turn the user's story idea into 2 or 3 cinematic scenes. For each scene, provide
 Scene Summary: a concise summary in Burmese.
 Set Design & Costume: in English, describe the environment, lighting, character appearance, and clothing.
 Google Flow Video Prompt: one ready-to-copy English paragraph describing the subject, action, set design, lighting, camera angle, and cinematic style. Keep any spoken dialogue in Burmese inside quotation marks.
-Keep characters and costumes consistent across scenes.`;
+Keep characters and costumes consistent across scenes.
+For follow-up requests, continue the same story using the earlier messages. Keep character names, outfits and plot unless the user changes them, and write only the scenes or changes requested.`;
 
 type Transformers = typeof import("@huggingface/transformers");
 type Generator = Awaited<ReturnType<typeof createGenerator>>;
@@ -52,7 +53,7 @@ async function cachedModel() {
 
 async function load() {
   if (!("caches" in self)) throw new Error("Browser cache is unavailable. Use a secure browser with storage enabled.");
-  const runtimeUrl = new URL("/ai-runtime/transformers.web.min.js", self.location.origin).href;
+  const runtimeUrl = new URL("/ai-runtime/transformers.min.js", self.location.origin).href;
   const { env, pipeline }: Transformers = await import(/* webpackIgnore: true */ runtimeUrl);
   env.useBrowserCache = true;
   env.allowLocalModels = true;
@@ -73,7 +74,7 @@ async function load() {
   self.postMessage({ type: "ready", workerUrl: self.location.href });
 }
 
-self.onmessage = async (event: MessageEvent<{ type: "load" } | { type: "generate"; idea: string }>) => {
+self.onmessage = async (event: MessageEvent<{ type: "load" } | { type: "generate"; messages: { role: "user" | "assistant"; content: string }[] }>) => {
   if (working) return;
   working = true;
   try {
@@ -83,7 +84,7 @@ self.onmessage = async (event: MessageEvent<{ type: "load" } | { type: "generate
       if (!generator) throw new Error("Load the offline AI first.");
       const result = await generator([
         { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: event.data.idea },
+        ...event.data.messages,
       ], { max_new_tokens: 700, do_sample: false });
       const first = result[0];
       if (Array.isArray(first) || !first) throw new Error("Invalid AI output.");

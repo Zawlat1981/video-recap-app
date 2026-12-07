@@ -123,7 +123,6 @@ async function probe(ffmpeg: FFmpeg, name: string, index: number): Promise<{ dur
 export function LocalEditingStudio() {
   const [tool, setTool] = useState<Tool>("cut");
   const [aiIdea, setAiIdea] = useState("");
-  const [aiOutput, setAiOutput] = useState("");
   const [clips, setClips] = useState<Clip[]>([]);
   const [selected, setSelected] = useState(0);
   const [clipHistory, setClipHistory] = useState<{ clips: Clip[]; selected: number }[]>([]);
@@ -965,7 +964,7 @@ export function LocalEditingStudio() {
           <section className="editor-panel" aria-live="polite">
             <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">LOCAL</span></div>
             <fieldset className="editor-controls" disabled={busy}>
-            {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} output={aiOutput} setOutput={setAiOutput} />}
+            {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} />}
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
               <div className="editor-field-grid"><label>Start (seconds)<input type="number" min={currentClip?.rangeStart ?? 0} max={currentClip?.rangeEnd ?? duration} step="0.1" value={trimStartText} onChange={(event) => previewTrimStart(event.target.value)} /></label>

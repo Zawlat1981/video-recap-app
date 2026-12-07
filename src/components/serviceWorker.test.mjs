@@ -63,7 +63,7 @@ test("caches the AI worker and runtime assets for offline use", async () => {
   const sw = worker();
   const paths = [
     "/_next/static/chunks/ai-worker.js",
-    "/ai-runtime/transformers.web.min.js",
+    "/ai-runtime/transformers.min.js",
     "/ai-runtime/ort-wasm-simd-threaded.jsep.mjs",
     "/ai-runtime/ort-wasm-simd-threaded.jsep.wasm",
   ];
