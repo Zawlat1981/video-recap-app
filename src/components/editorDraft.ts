@@ -1,5 +1,5 @@
 export type PhotoSettings = { duration: number; zoom: boolean };
-export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null; photo?: PhotoSettings };
+export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null; photo?: PhotoSettings; imageDataUrl?: string };
 export type ClipState = { clips: Clip[]; selected: number };
 
 export function validPhotoDuration(value: unknown): value is number {
@@ -7,7 +7,7 @@ export function validPhotoDuration(value: unknown): value is number {
 }
 
 export function createProjectClip(file: File, id: string): Clip {
-  const isImage = file.type.startsWith("image/") || (!file.type && /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name));
+  const isImage = file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(file.name);
   return isImage
     ? { id, sourceId: id, file, start: 0, end: 5, rangeStart: 0, rangeEnd: 5, photo: { duration: 5, zoom: false } }
     : { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
@@ -49,6 +49,8 @@ export type EditorProject = {
   font: File | null;
   music: File | null;
   voice: Blob | null;
+  musicVolume: number;
+  voiceVolume: number;
   ratio: Ratio;
   resolution: Resolution;
   fps: 30 | 60;
@@ -118,6 +120,8 @@ function validStoredProject(value: unknown): value is StoredProject {
     typeof selected === "number" && Number.isInteger(selected) && selected >= 0 && selected < Math.max(1, clips.length) &&
     typeof captionIndex === "number" && Number.isInteger(captionIndex) && captionIndex >= 0 && captionIndex < Math.max(1, captions.length) &&
     number(project.speed) && [project.brightness, project.contrast, project.saturation].every(number) &&
+    (project.musicVolume === undefined || (number(project.musicVolume) && (project.musicVolume as number) >= 0 && (project.musicVolume as number) <= 1)) &&
+    (project.voiceVolume === undefined || (number(project.voiceVolume) && (project.voiceVolume as number) >= 0 && (project.voiceVolume as number) <= 1.5)) &&
     ["16:9", "9:16", "1:1", "4:5"].includes(String(project.ratio)) &&
     ["720p", "1080p", "4K"].includes(String(project.resolution)) &&
     (project.fps === 30 || project.fps === 60) &&
@@ -209,6 +213,8 @@ export async function loadDraft(): Promise<EditorProject | File | null> {
       font: stored.font ? restoreFile("font", stored.font) : null,
       music: stored.music ? restoreFile("music", stored.music) : null,
       voice: stored.voice ? requireBlob("voice") : null,
+      musicVolume: stored.musicVolume ?? (stored.music ? 1 : 0.12),
+      voiceVolume: stored.voiceVolume ?? 1,
     };
   } finally { db.close(); }
 }
@@ -219,7 +225,11 @@ export async function saveDraft(project: EditorProject, previous: Map<string, Bl
     const next = mediaFor(project);
     const stored: StoredProject = {
       ...project, version: 1,
-      clips: project.clips.map((clip) => ({ ...clip, file: fileInfo(clip.file) })),
+      clips: project.clips.map((clip) => {
+        const storedClip = { ...clip, file: fileInfo(clip.file) };
+        delete storedClip.imageDataUrl;
+        return storedClip;
+      }),
       font: project.font ? fileInfo(project.font) : null,
       music: project.music ? fileInfo(project.music) : null,
       voice: !!project.voice,

@@ -17,6 +17,10 @@ Run frontend checks with `npm run lint`, `npx tsc --noEmit`, and `npm run build`
 
 In **Merge Clips**, add photos and videos together, reorder or replace them, and set each photo to 1–120 seconds with optional Smooth Zoom. Photos use a centered cover crop matching the export aspect ratio. Preview continues to the next clip and synchronizes added music, voice and captions when preceding clip durations are available; the global speed also affects photo duration. Export timing is limited to the selected frame rate. Photo settings and files are saved in the draft. Image decoding depends on browser support, and mixed photo exports use the CPU compatibility renderer, which may be slow or memory-intensive on phones.
 
+Selected photos are converted to JPEG data URLs for preview and export; transparent areas are flattened to white. HEIC/HEIF support depends on the device's decoder; convert unsupported photos to JPEG or PNG before importing. Large photos and exports may require substantial memory.
+
+In **Audio & Voice**, choose or record a voiceover and optionally add background music. Voice volume defaults to 100% (up to 150%); background music defaults to 12% and loops to the end of the video. Existing drafts with music retain their previous 100% music volume.
+
 Visit the deployed site online first and allow its offline assets to cache. Afterwards, the editor and FFmpeg engine can run without an internet connection in a compatible browser. The desktop sidebar and mobile bottom bar switch between the editing tools.
 
 The service worker checks the network first for the app shell and static assets, falling back to the last cached copy when the network is unavailable. API responses are not cached. When an updated worker is ready, use the Refresh button after saving your draft and finishing any export; refreshing cancels an active export. The LOCAL label describes on-device editing, not network connectivity. The offline banner reflects the browser's network status, which may not detect every internet outage.
@@ -48,6 +52,8 @@ The orange timeline shows the pending Start–End range on the source video; cha
 ## Native Android app (Capacitor + llama.cpp)
 
 The same UI can be packaged as an Android APK (`com.clipnest.app`). Its offline engine uses `window.NativeLLM` with Gemma 2 2B IT Q4_K_M GGUF (~1.71 GB), run by llama.cpp via `io.github.ljcamargo:llamacpp-kotlin`. Download and load it while online before relying on offline failover. The older Qwen file is not automatically deleted during the upgrade. In a normal browser the offline engine remains Qwen 0.5B. Memory and the `.jsonl` collector are shared by the online and offline engines within each installation, not synchronized between devices.
+
+On Android, **Download video** saves to the public Downloads folder and offers sharing after a successful save. Android 8?9 require storage permission. Browser downloads continue to use the browser's normal download behavior.
 
 ```bash
 npm run cap:sync      # build:native (static export to dist/) + cap sync android

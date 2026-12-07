@@ -40,6 +40,7 @@ test("images are initialized as photo clips and replacement resets photo setting
   const video = new File(["video"], "video.mp4", { type: "video/mp4" });
   assert.equal(replaceProjectClip({ clips: [created], selected: 0 }, "p", video, "v").clips[0].photo, undefined);
   assert.ok(createProjectClip(new File(["x"], "photo.PNG"), "p2").photo);
+  assert.ok(createProjectClip(new File(["x"], "phone.HEIC", { type: "application/octet-stream" }), "p3").photo);
 });
 
 test("photo durations accept 1 through 120 seconds", () => {

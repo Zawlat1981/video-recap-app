@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
+import { Capacitor } from "@capacitor/core";
 import type { FFFSType } from "@ffmpeg/ffmpeg";
 import { fetchFile } from "@ffmpeg/util";
 import { Clapperboard, Download, Film, GripVertical, Mic, Music, Plus, RefreshCw, Scissors, Settings2, Sparkles, Type, Upload, X, ChevronDown, ChevronUp } from "lucide-react";
@@ -12,7 +13,9 @@ import { exportProgress as calculateExportProgress } from "./exportProgress";
 import { renderHardwareVideo } from "./hardwareExport";
 import { tryStreamCopy } from "./safeStreamCopy";
 import { PhotoPreview } from "./PhotoPreview";
-import { photoAsPng, photoVideoFilter } from "./photoClip";
+import { photoAsPng, photoDataUrl, photoVideoFilter, preparePhoto } from "./photoClip";
+import { nativeExportBridge, saveNativeVideo, shareNativeVideo } from "./nativeExport";
+import { extraAudioFilters } from "./audioMix";
 import { previewTimelineTime } from "./previewTimeline";
 import { usePreviewAudio } from "./usePreviewAudio";
 
@@ -140,6 +143,10 @@ export function LocalEditingStudio() {
   const [fontFamily, setFontFamily] = useState("Noto Sans Myanmar");
   const [music, setMusic] = useState<File | null>(null);
   const [voice, setVoice] = useState<Blob | null>(null);
+  const [musicVolume, setMusicVolume] = useState(0.12);
+  const [voiceVolume, setVoiceVolume] = useState(1);
+  const [savingVideo, setSavingVideo] = useState(false);
+  const [nativeSaved, setNativeSaved] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingPending, setRecordingPending] = useState(false);
   const [ratio, setRatio] = useState<Ratio>("16:9");
@@ -188,7 +195,7 @@ export function LocalEditingStudio() {
     rangeFrom >= (currentClip.rangeStart ?? 0) && rangeTo <= Math.min(currentClip.rangeEnd ?? duration, duration) &&
     rangeFrom < rangeTo;
   const timelineTime = previewTimelineTime(clips, selected, time, speed, previewDurations);
-  usePreviewAudio(music, voice, previewPlaying && !busy, timelineTime, setMessage);
+  usePreviewAudio(music, voice, musicVolume, voiceVolume, previewPlaying && !busy, timelineTime, setMessage);
 
   useEffect(() => {
     const pending: { video: HTMLVideoElement; url: string }[] = [];
@@ -235,10 +242,20 @@ export function LocalEditingStudio() {
         const id = crypto.randomUUID();
         setClips([{ id, sourceId: id, file: project, start: 0, end: null, rangeStart: 0, rangeEnd: null }]);
       } else if (project) {
+        const restoredClips = await Promise.all(project.clips.map(async (clip) => {
+          if (!clip.photo) return clip;
+          try { return { ...clip, imageDataUrl: await photoDataUrl(clip.file) }; }
+          catch (error) {
+            setMessage(`သိမ်းထားသော ဓာတ်ပုံကို ဖွင့်မရပါ: ${clip.file.name}. ${error instanceof Error ? error.message : String(error)}`);
+            return clip;
+          }
+        }));
+        if (!active) return;
         savedMedia.current = mediaFor(project);
-        setClips(project.clips); setSelected(project.selected); setSpeed(project.speed);
+        setClips(restoredClips); setSelected(project.selected); setSpeed(project.speed);
         setCaptions(project.captions); setCaptionIndex(project.captionIndex);
         setFont(project.font); setMusic(project.music); setVoice(project.voice);
+        setMusicVolume(project.musicVolume); setVoiceVolume(project.voiceVolume);
         setRatio(project.ratio); setResolution(project.resolution); setFps(project.fps);
         setBrightness(project.brightness); setContrast(project.contrast); setSaturation(project.saturation); setFilter(project.filter);
         if (project.font) {
@@ -259,7 +276,7 @@ export function LocalEditingStudio() {
   useEffect(() => {
     if (draftState !== "ready") return;
     if (skipSave.current) { skipSave.current = false; return; }
-    const project: EditorProject = { clips, selected, speed, captions, captionIndex, font, music, voice, ratio, resolution, fps, brightness, contrast, saturation, filter };
+    const project: EditorProject = { clips, selected, speed, captions, captionIndex, font, music, voice, musicVolume, voiceVolume, ratio, resolution, fps, brightness, contrast, saturation, filter };
     const generation = ++draftGeneration.current;
     const pending = window.setTimeout(() => setSaveStatus("Draft သိမ်းရန် စောင့်နေပါတယ်…"), 0);
     const timer = window.setTimeout(() => {
@@ -275,19 +292,22 @@ export function LocalEditingStudio() {
       });
     }, 500);
     return () => { window.clearTimeout(pending); window.clearTimeout(timer); };
-  }, [draftState, clips, selected, speed, captions, captionIndex, font, music, voice, ratio, resolution, fps, brightness, contrast, saturation, filter]);
+  }, [draftState, clips, selected, speed, captions, captionIndex, font, music, voice, musicVolume, voiceVolume, ratio, resolution, fps, brightness, contrast, saturation, filter]);
 
   useEffect(() => {
     if (!currentClip?.file) return;
-    const url = URL.createObjectURL(currentClip.file);
-    const timer = window.setTimeout(() => {
+    let active = true;
+    const url = currentClip.photo?.duration !== undefined ? null : URL.createObjectURL(currentClip.file);
+    const ready = url ? Promise.resolve(url) : currentClip.imageDataUrl ? Promise.resolve(currentClip.imageDataUrl) : photoDataUrl(currentClip.file);
+    void ready.then((source) => {
+      if (!active) return;
       previewingTrimStart.current = false;
-      setPreview({ id: currentClip.id, url }); setDuration(currentClip.photo?.duration ?? 0); setTime(currentClip.start);
+      setPreview({ id: currentClip.id, url: source }); setDuration(currentClip.photo?.duration ?? 0); setTime(currentClip.start);
       setTrimStartText(String(currentClip.start));
       setTrimEndText(currentClip.end === null ? "" : String(currentClip.end));
-    }, 0);
-    return () => { window.clearTimeout(timer); URL.revokeObjectURL(url); };
-  }, [currentClip?.id, currentClip?.file, currentClip?.start, currentClip?.end, currentClip?.photo?.duration]);
+    }).catch((error) => { if (active) setMessage(`ဓာတ်ပုံကို ဖွင့်မရပါ။ ${error instanceof Error ? error.message : String(error)}`); });
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [currentClip?.id, currentClip?.file, currentClip?.start, currentClip?.end, currentClip?.photo?.duration, currentClip?.imageDataUrl]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = speed;
@@ -371,23 +391,47 @@ export function LocalEditingStudio() {
     }
   }
 
-  function addClips(files: FileList | null) {
+  async function addClips(files: FileList | null) {
     if (!files?.length) return;
-    rememberClips();
-    const next = Array.from(files).map((file) => createProjectClip(file, crypto.randomUUID()));
-    setClips((existing) => [...existing, ...next]);
-    setMessage("");
+    const selectedFiles = Array.from(files);
+    setBusy(true);
+    try {
+      const next = await Promise.all(selectedFiles.map(async (file) => {
+        const clip = createProjectClip(file, crypto.randomUUID());
+        if (!clip.photo) return clip;
+        const photo = await preparePhoto(file);
+        return { ...clip, file: photo, imageDataUrl: await photoDataUrl(photo) };
+      }));
+      rememberClips();
+      setClips((existing) => [...existing, ...next]);
+      setMessage("");
+    } catch (error) { setMessage(`ဓာတ်ပုံထည့်မရပါ။ ${error instanceof Error ? error.message : String(error)}`); }
+    finally { setBusy(false); }
   }
 
-  function replaceClip(file: File | undefined, id: string | undefined) {
+  async function replaceClip(file: File | undefined, id: string | undefined) {
     if (!file) return;
-    const next = replaceProjectClip({ clips, selected }, id, file, crypto.randomUUID());
+    setBusy(true);
+    let prepared = file;
+    let imageDataUrl: string | undefined;
+    try {
+      if (createProjectClip(file, "").photo) {
+        prepared = await preparePhoto(file);
+        imageDataUrl = await photoDataUrl(prepared);
+      }
+    } catch (error) {
+      setMessage(`ဓာတ်ပုံထည့်မရပါ။ ${error instanceof Error ? error.message : String(error)}`);
+      setBusy(false);
+      return;
+    }
+    const next = replaceProjectClip({ clips, selected }, id, prepared, crypto.randomUUID());
+    setBusy(false);
     if (!next) {
       setMessage("Clip ကို ရှာမတွေ့ပါ။ ထပ်ကြိုးစားပါ။");
       return;
     }
     rememberClips();
-    setClips(next.clips);
+    setClips(imageDataUrl ? next.clips.map((clip) => clip.file === prepared ? { ...clip, imageDataUrl } : clip) : next.clips);
     setSelected(next.selected);
     setMessage("");
   }
@@ -644,7 +688,7 @@ export function LocalEditingStudio() {
       importedFace.current = null;
       setClips([]); setSelected(0); setClipHistory([]); setDuration(0); setSpeed(1);
       setCaptions([]); setCaptionIndex(0); setFont(null); setFontFamily("Noto Sans Myanmar");
-      setMusic(null); setVoice(null); setRatio("16:9"); setResolution("720p"); setFps(30);
+      setMusic(null); setVoice(null); setMusicVolume(0.12); setVoiceVolume(1); setRatio("16:9"); setResolution("720p"); setFps(30);
       setBrightness(100); setContrast(100); setSaturation(100); setFilter("none"); setTool("cut");
       setPreview(null); setTime(0); setMessage("");
       skipSave.current = true;
@@ -654,6 +698,33 @@ export function LocalEditingStudio() {
       setSaveStatus(`Draft ဖျက်မရပါ။ ${error instanceof Error ? error.message : ""}`);
       setDraftState(previousState === "error" ? "error" : "ready");
     }
+  }
+
+  async function saveVideo(blob: Blob) {
+    if (savingVideo) return;
+    setSavingVideo(true);
+    try {
+      const bridge = nativeExportBridge();
+      if (bridge) {
+        const name = await saveNativeVideo(bridge, blob, "clipnest-video.mp4");
+        setNativeSaved(true);
+        setMessage(`Downloads ဖိုဒါထဲသို့ သိမ်းဆည်းပြီးပါပြီ! ${name}`);
+      } else if (Capacitor.getPlatform() === "android") {
+        throw new Error("Android download bridge is unavailable. Rebuild and reinstall the app.");
+      } else {
+        download(blob, "clipnest-video.mp4");
+      }
+    } catch (error) {
+      setMessage(`Video သိမ်းမရပါ။ ${error instanceof Error ? error.message : String(error)}`);
+    } finally { setSavingVideo(false); }
+  }
+
+  function shareVideo() {
+    try {
+      const bridge = nativeExportBridge();
+      if (!bridge) throw new Error("Android share is unavailable.");
+      shareNativeVideo(bridge);
+    } catch (error) { setMessage(`Share မလုပ်နိုင်ပါ။ ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   async function render(extractAudio = false) {
@@ -704,7 +775,7 @@ export function LocalEditingStudio() {
       const inputs: { name: string; data: Blob }[] = [];
       for (const [i, clip] of selectedClips.entries()) {
         checkCancelled();
-        inputs.push({ name: clip.photo ? `clip${i}.png` : `clip${i}`, data: clip.photo ? await photoAsPng(clip.file, width, height) : clip.file });
+        inputs.push({ name: clip.photo ? `clip${i}.png` : `clip${i}`, data: clip.photo ? await photoAsPng(clip.file, width, height, clip.imageDataUrl) : clip.file });
       }
       if (!extractAudio && music) inputs.push({ name: "music", data: music });
       if (!extractAudio && voice) inputs.push({ name: "voice", data: new File([voice], "voice", { type: voice.type }) });
@@ -732,7 +803,7 @@ export function LocalEditingStudio() {
         let nextInput = selectedClips.length;
         const musicIndex = music ? nextInput++ : -1;
         const voiceIndex = voice ? nextInput++ : -1;
-        if (music) args.push("-i", "/inputs/music");
+        if (music) args.push("-stream_loop", "-1", "-i", "/inputs/music");
         if (voice) args.push("-i", "/inputs/voice");
 
         const filters: string[] = [];
@@ -827,8 +898,9 @@ export function LocalEditingStudio() {
         const extra = [musicIndex, voiceIndex].filter((i) => i >= 0);
         let audioOutput = "[baseaudio]";
         if (extra.length) {
-          filters.push(`[baseaudio]${extra.map((i) => `[${i}:a]`).join("")}amix=inputs=${extra.length + 1}:duration=first:dropout_transition=0:normalize=0[outa]`);
-          audioFilters.push(`[baseaudio]${extra.map((i) => `[${i}:a]`).join("")}amix=inputs=${extra.length + 1}:duration=first:dropout_transition=0:normalize=0[outa]`);
+          const mix = extraAudioFilters(musicIndex, voiceIndex, musicVolume, voiceVolume);
+          filters.push(...mix);
+          audioFilters.push(...mix);
           audioOutput = "[outa]";
         }
         args.push("-filter_complex", filters.join(";"), "-map", videoOutput, "-map", audioOutput, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-threads", "1", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "output.mp4");
@@ -860,7 +932,7 @@ export function LocalEditingStudio() {
             await ffmpeg.writeFile("hardware-video.mp4", video);
             const audioArgs: string[] = [];
             selectedClips.forEach((_, i) => audioArgs.push("-i", `/inputs/clip${i}`));
-            if (music) audioArgs.push("-i", "/inputs/music");
+            if (music) audioArgs.push("-stream_loop", "-1", "-i", "/inputs/music");
             if (voice) audioArgs.push("-i", "/inputs/voice");
             audioArgs.push("-filter_complex", audioFilters.join(";"), "-map", audioOutput, "-vn", "-c:a", "aac", "-b:a", "128k", "hardware-audio.m4a");
             setExportProgress(80);
@@ -894,6 +966,8 @@ export function LocalEditingStudio() {
         } catch (error) {
           checkCancelled();
           setSavedExport(blob);
+          setNativeSaved(false);
+          setNativeSaved(false);
           setExportStored(false);
           throw new Error(`Video ပြီးသော်လည်း ပြန်သိမ်းမရပါ။ Download ခလုတ်ဖြင့် ချက်ချင်းသိမ်းပါ။ ${error instanceof Error ? error.message : ""}`);
         }
@@ -901,7 +975,7 @@ export function LocalEditingStudio() {
         setSavedExport(blob);
         setExportStored(true);
         setExportProgress(100);
-        if (document.visibilityState === "visible") download(blob, "clipnest-video.mp4");
+        if (document.visibilityState === "visible" && Capacitor.getPlatform() !== "android") download(blob, "clipnest-video.mp4");
         if (permission) void notifyExport(permission);
       }
       setMessage(extractAudio ? "MP3 audio ထုတ်ပြီးပါပြီ။" : "Video export ပြီးပါပြီ။");
@@ -935,7 +1009,8 @@ export function LocalEditingStudio() {
       {saveStatus && <p className="editor-draft-status" role="status">{saveStatus}</p>}
       {exportWarning && <p className="editor-message" role="status">{exportWarning}</p>}
       {savedExport && <div className="editor-export-status">
-        <button type="button" className="editor-primary" onClick={() => download(savedExport, "clipnest-video.mp4")}><Download size={16} /> Download video</button>
+        <button type="button" className="editor-primary" disabled={savingVideo} onClick={() => void saveVideo(savedExport)}><Download size={16} /> {savingVideo ? "Saving..." : "Download video"}</button>
+        {nativeSaved && <button type="button" className="editor-secondary" onClick={shareVideo}>Share video</button>}
         <button type="button" className="editor-secondary" disabled={busy} onClick={() => {
           const discard = exportStored ? clearExport().then(() => null) : loadExport();
           void discard.then((blob) => { setSavedExport(blob); setExportStored(true); }).catch((error) => setExportWarning(`Export ဖျက်မရပါ။ ${error instanceof Error ? error.message : ""}`));
@@ -956,7 +1031,7 @@ export function LocalEditingStudio() {
           <section className="editor-preview-card" aria-label="Video preview">
             <fieldset className="editor-controls" disabled={busy}>
             <div className="editor-section-head"><div><span className="editor-kicker">YOUR WORKSPACE</span><h1>Video preview</h1></div>
-              <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change clip" : "Choose video or photo"}<input type="file" accept="video/*,image/*,.mkv" onChange={(event) => { autoPlayNext.current = false; replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
+              <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change clip" : "Choose video or photo"}<input type="file" accept="video/*,image/*,.heic,.heif,.mkv" onChange={(event) => { autoPlayNext.current = false; void replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
             </div>
             <div className="editor-preview" style={currentClip?.photo ? { aspectRatio: ratio.replace(":", " / ") } : undefined}>
               {preview && currentClip && preview.id === currentClip.id ? (
@@ -1047,7 +1122,7 @@ export function LocalEditingStudio() {
             </div>}
             {tool === "merge" && <div className="editor-fields">
               <p>Video နှင့် ဓာတ်ပုံများထည့်ပြီး အပေါ်/အောက် ရွှေ့ကာ အစီအစဉ်ပြောင်းပါ။</p>
-              <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,image/*,.mkv" multiple onChange={(event) => { addClips(event.target.files); event.target.value = ""; }} /></label>
+              <label className="editor-upload"><Plus size={15} /> Add clips<input type="file" accept="video/*,image/*,.heic,.heif,.mkv" multiple onChange={(event) => { void addClips(event.target.files); event.target.value = ""; }} /></label>
               <ol className="editor-clip-list" ref={clipList}>{clips.map((clip, index) => <li key={clip.id} data-clip-id={clip.id} className={dragTarget === clip.id ? "editor-clip-drop-target" : undefined}>
                 <button className="editor-clip-drag" type="button" aria-label={`Drag clip ${index + 1}: ${clip.file.name}`} title="Drag to reorder" disabled={clips.length < 2}
                   onPointerDown={(event) => startClipDrag(event, clip.id)}
@@ -1057,7 +1132,7 @@ export function LocalEditingStudio() {
                   onLostPointerCapture={(event) => finishClipDrag(event, true)}><GripVertical size={18} /></button>
                 <button className="editor-clip-select" type="button" onClick={() => { if (index !== selected) { autoPlayNext.current = false; setPreviewPlaying(false); setSelected(index); } }} aria-pressed={selected === index}>{index + 1}. {clip.file.name} ({clip.photo ? `${clip.photo.duration}s photo` : `${clip.start.toFixed(2)}–${clip.end === null ? "full" : clip.end.toFixed(2)}s`})</button>
                 <label className="editor-clip-position">Position<select aria-label={`Move clip ${index + 1}: ${clip.file.name} to position`} value={index} onChange={(event) => moveClip(index, Number(event.target.value))}>{clips.map((item, position) => <option key={item.id} value={position}>{position + 1}</option>)}</select></label>
-                <label className="editor-clip-replace" title="Replace clip"><RefreshCw size={18} /><input type="file" accept="video/*,image/*,.mkv" aria-label={`Replace clip ${index + 1}: ${clip.file.name}`} onChange={(event) => { autoPlayNext.current = false; replaceClip(event.target.files?.[0], clip.id); event.target.value = ""; }} /></label>
+                <label className="editor-clip-replace" title="Replace clip"><RefreshCw size={18} /><input type="file" accept="video/*,image/*,.heic,.heif,.mkv" aria-label={`Replace clip ${index + 1}: ${clip.file.name}`} onChange={(event) => { autoPlayNext.current = false; void replaceClip(event.target.files?.[0], clip.id); event.target.value = ""; }} /></label>
                 <button type="button" onClick={() => moveClip(index, index - 1)} disabled={index === 0} aria-label={`Move ${clip.file.name} up`}><ChevronUp size={18} /></button>
                 <button type="button" onClick={() => moveClip(index, index + 1)} disabled={index === clips.length - 1} aria-label={`Move ${clip.file.name} down`}><ChevronDown size={18} /></button>
                 <button type="button" onClick={() => removeClip(index)} aria-label={`Remove ${clip.file.name}`}><X size={18} /></button>
@@ -1090,8 +1165,13 @@ export function LocalEditingStudio() {
             </div>}
             {tool === "audio" && <div className="editor-fields">
               <p>ဂီတ သို့မဟုတ် အသံဖိုင်ထည့်ပါ၊ microphone မှ အသံသွင်းပါ၊ video မှ MP3 ခွဲထုတ်ပါ။</p>
-              <label className="editor-upload"><Music size={15} /> Choose audio<input type="file" accept="audio/*" onChange={(event) => setMusic(event.target.files?.[0] ?? null)} /></label>{music && <div>{music.name} <button type="button" onClick={() => setMusic(null)}>Remove</button></div>}
-              <div className="editor-actions"><button type="button" className="editor-secondary" disabled={busy || recordingPending} onClick={() => void recordVoice()}><Mic size={16} /> {recording ? "Stop recording" : "Record voiceover"}</button>{voice && <button type="button" className="editor-secondary" onClick={() => setVoice(null)}>Remove recording</button>}
+              <label className="editor-upload"><Upload size={15} /> Choose audio (Voiceover)<input type="file" accept="audio/*" onChange={(event) => setVoice(event.target.files?.[0] ?? null)} /></label>
+              <label>Voice volume ({Math.round(voiceVolume * 100)}%)<input type="range" min="0" max="150" value={Math.round(voiceVolume * 100)} onChange={(event) => setVoiceVolume(Number(event.target.value) / 100)} /></label>
+              <strong>Background Music (နောက်ခံတေးဂီတ)</strong>
+              <label className="editor-upload"><Music size={15} /> + Add background music<input type="file" accept="audio/*" onChange={(event) => setMusic(event.target.files?.[0] ?? null)} /></label>{music && <div>{music.name} <button type="button" onClick={() => setMusic(null)}>Remove</button></div>}
+              <label>BGM volume ({Math.round(musicVolume * 100)}%)<input type="range" min="0" max="100" value={Math.round(musicVolume * 100)} onChange={(event) => setMusicVolume(Number(event.target.value) / 100)} /></label>
+              <p className="editor-hint">Background music သည် video အဆုံးအထိ ထပ်ဖွင့်ပါမည်။ Voiceover နှင့် မူရင်း video အသံကိုလည်း ရောပေးပါမည်။</p>
+              <div className="editor-actions"><button type="button" className="editor-secondary" disabled={busy || recordingPending} onClick={() => void recordVoice()}><Mic size={16} /> {recording ? "Stop recording" : "Record voiceover"}</button>{voice && <button type="button" className="editor-secondary" onClick={() => setVoice(null)}>Remove voiceover</button>}
                 <button type="button" className="editor-secondary" disabled={!currentClip || !!currentClip.photo || busy} onClick={() => void render(true)}><Download size={16} /> Extract MP3</button></div>
               {voice && <small>Voice recording ready</small>}
             </div>}
@@ -1115,7 +1195,7 @@ export function LocalEditingStudio() {
                 <progress aria-label="Export progress" max={100} value={exportProgress} />
                 {busy && exportJob.current && exportProgress < 100 && <button type="button" className="editor-secondary" onClick={cancelExport}>Cancel Export</button>}
               </div>}
-              {savedExport && (exportProgress === 100 || (exportProgress === null && exportStored)) && <button type="button" className="editor-primary" onClick={() => download(savedExport, "clipnest-video.mp4")}><Download size={16} /> 100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ</button>}
+              {savedExport && (exportProgress === 100 || (exportProgress === null && exportStored)) && <button type="button" className="editor-primary" disabled={savingVideo} onClick={() => void saveVideo(savedExport)}><Download size={16} /> {savingVideo ? "Saving..." : "100% Export ပြီးပါပြီ! ဖိုင်သိမ်းရန် နှိပ်ပါ"}</button>}
             </div>}
             {message && <p className="editor-message" role="status">{message}</p>}
           </section>
