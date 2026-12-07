@@ -50,8 +50,35 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   const [storageWarning, setStorageWarning] = useState("");
   const worker = useRef<Worker | null>(null);
   const loadId = useRef(0);
+  const [awake, setAwake] = useState(false);
 
   useEffect(() => () => { loadId.current++; worker.current?.terminate(); worker.current = null; }, []);
+  const needsAwake = status === "loading" || status === "generating" || status === "learning";
+  useEffect(() => {
+    if (!needsAwake) return;
+    let lock: WakeLockSentinel | null = null;
+    let active = true;
+    const acquire = async () => {
+      try {
+        if (!navigator.wakeLock || document.visibilityState !== "visible") return;
+        const next = await navigator.wakeLock.request("screen");
+        if (active) { lock = next; setAwake(true); } else void next.release();
+        next.addEventListener("release", () => { if (lock === next) setAwake(false); });
+      } catch {
+        if (active) setAwake(false);
+      }
+    };
+    // The browser releases the lock when the tab is hidden, so ask again on return.
+    const onVisible = () => { if (document.visibilityState === "visible" && active) void acquire(); };
+    document.addEventListener("visibilitychange", onVisible);
+    void acquire();
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisible);
+      void lock?.release().catch(() => {});
+      setAwake(false);
+    };
+  }, [needsAwake]);
   useEffect(() => { threadEnd.current?.scrollIntoView?.({ block: "nearest" }); }, [messages, status]);
 
   function saveExample(history: ChatMessage[], assistantId: string, rules: DirectorRules) {
@@ -272,7 +299,7 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Not Loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
     <p>ပထမအကြိမ်တွင် AI model 1.8 GB ခန့် download လုပ်ရပါမည်။ ဖုန်း storage နှင့် memory လုံလောက်ရန် လိုအပ်ပါသည်။</p>
     <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI (1.5B)</button>
-    {status === "loading" && <div className="editor-ai-progress"><span>{progress === null ? "Preparing model..." : `Model file: ${progress}%`}</span><progress aria-label="AI model download progress" max={100} {...(progress === null ? {} : { value: progress })} /></div>}
+    {status === "loading" && <div className="editor-ai-progress"><span>{progress === null ? "Preparing model..." : `Model file: ${progress}%`}</span><span className="editor-hint">{awake ? "Keeping screen awake until download finishes (100%)..." : "Keep this screen on until the download finishes (100%). If it stops, tap Download again to resume."}</span><progress aria-label="AI model download progress" max={100} {...(progress === null ? {} : { value: progress })} /></div>}
     <div className="editor-ai-thread" aria-label="AI Script chat history">
       {!messages.length && <p className="editor-hint">Chat history ကို ဒီစက်ထဲမှာသာ သိမ်းထားပါမည်။ ဇာတ်လမ်းအစကို ရေးပြီး ဆက်ရေးခိုင်းနိုင်ပါသည်။</p>}
       {messages.map((item) => item.role === "user"

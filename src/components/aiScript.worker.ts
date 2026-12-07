@@ -1,4 +1,4 @@
-import { modelDownloadResponse } from "./aiModelDownload";
+import { cacheModelInParts } from "./aiModelParts";
 import { extractionMessages, memoryPrompt, parseBible } from "./aiMemory";
 import type { ModelMemory } from "./aiMemory";
 import { SYSTEM_PROMPT } from "./aiPrompt";
@@ -30,14 +30,20 @@ async function cacheWeights() {
   const cache = await caches.open("transformers-cache");
   if (await cache.match(MODEL_URL)) return;
   if (!self.navigator.onLine) throw new Error("Model files are not cached. Connect to the internet to download them first.");
-  const storage = await self.navigator.storage.estimate();
-  if (storage.quota !== undefined && storage.usage !== undefined && storage.quota - storage.usage < MODEL_BYTES + 100_000_000) {
-    throw new Error("Not enough browser storage for the 1.8 GB model. Free space or use a browser with a larger storage quota.");
-  }
-  const response = await fetch(MODEL_URL);
-  await cache.put(MODEL_URL, modelDownloadResponse(response, MODEL_BYTES, (loaded) => {
-    self.postMessage({ type: "progress", loaded, total: MODEL_BYTES });
-  }));
+  await cacheModelInParts({
+    cache,
+    url: MODEL_URL,
+    total: MODEL_BYTES,
+    fetchRange: (start, end) => fetch(MODEL_URL, { headers: { Range: `bytes=${start}-${end}` } }),
+    onProgress: (loaded) => self.postMessage({ type: "progress", loaded, total: MODEL_BYTES }),
+    // Joining the parts temporarily needs room for a second copy of the model.
+    beforeDownload: async (missing) => {
+      const storage = await self.navigator.storage.estimate();
+      if (storage.quota !== undefined && storage.usage !== undefined && storage.quota - storage.usage < missing + MODEL_BYTES + 100_000_000) {
+        throw new Error("Not enough browser storage for the 1.8 GB model (extra space is needed while finishing). Free space or use a browser with a larger storage quota.");
+      }
+    },
+  });
 }
 
 async function cachedModel() {
