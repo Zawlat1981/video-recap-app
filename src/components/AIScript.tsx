@@ -8,6 +8,8 @@ import type { ChatMessage } from "./aiChat";
 import { appendLine, learnFromUser, loadMemory, saveMemory, SECTION_CHARS, emptyMemory } from "./aiMemory";
 import type { DirectorRules, Memory, StoryBible } from "./aiMemory";
 import { SYSTEM_PROMPT } from "./aiPrompt";
+import { clearOldModelCaches } from "./aiCacheCleanup";
+import { MODEL_BASE, MODEL_BYTES } from "./aiModelConfig";
 import { addExample, anonymize, buildExample, DATASET_KEY, loadExamples, loadShareOptIn, QUEUE_KEY, saveExamples, saveShareOptIn, toJsonl } from "./aiDataset";
 import type { TrainingExample } from "./aiDataset";
 
@@ -264,6 +266,15 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     setNewRule("");
   }
 
+  async function clearOldCaches() {
+    try {
+      const removed = await clearOldModelCaches(caches, MODEL_BASE);
+      setMessage(removed ? `Old cached model files cleared (${removed}).` : "No old cached models found.");
+    } catch (error) {
+      setMessage(`Could not clear old caches. ${error instanceof Error ? error.message : ""}`.trim());
+    }
+  }
+
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -297,8 +308,11 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       <button className="editor-secondary" type="button" disabled={busy} onClick={resetMemory}><RotateCcw size={16} /> Reset Full Memory</button>
     </div>}
     <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Not Loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
-    <p>ပထမအကြိမ်တွင် AI model 1.8 GB ခန့် download လုပ်ရပါမည်။ ဖုန်း storage နှင့် memory လုံလောက်ရန် လိုအပ်ပါသည်။</p>
-    <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI (1.5B)</button>
+    <p>ပထမအကြိမ်တွင် AI model ({Math.round(MODEL_BYTES / 1e6)} MB ခန့်၊ Qwen2.5 0.5B) download လုပ်ရပါမည်။ ဖုန်း storage လုံလောက်ရန် လိုအပ်ပါသည်။</p>
+    <div className="editor-ai-actions">
+      <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI (0.5B)</button>
+      <button className="editor-secondary" type="button" disabled={status === "loading" || busy} onClick={() => void clearOldCaches()}><Trash2 size={16} /> Clear Old Cached Models</button>
+    </div>
     {status === "loading" && <div className="editor-ai-progress"><span>{progress === null ? "Preparing model..." : `Model file: ${progress}%`}</span><span className="editor-hint">{awake ? "Keeping screen awake until download finishes (100%)..." : "Keep this screen on until the download finishes (100%). If it stops, tap Download again to resume."}</span><progress aria-label="AI model download progress" max={100} {...(progress === null ? {} : { value: progress })} /></div>}
     <div className="editor-ai-thread" aria-label="AI Script chat history">
       {!messages.length && <p className="editor-hint">Chat history ကို ဒီစက်ထဲမှာသာ သိမ်းထားပါမည်။ ဇာတ်လမ်းအစကို ရေးပြီး ဆက်ရေးခိုင်းနိုင်ပါသည်။</p>}

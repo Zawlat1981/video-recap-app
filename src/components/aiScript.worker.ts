@@ -2,11 +2,7 @@ import { cacheModelInParts } from "./aiModelParts";
 import { extractionMessages, memoryPrompt, parseBible } from "./aiMemory";
 import type { ModelMemory } from "./aiMemory";
 import { SYSTEM_PROMPT } from "./aiPrompt";
-
-const MODEL = "onnx-community/Qwen2.5-1.5B-Instruct";
-const REVISION = "d54957e3af1be04546436e874a60fe386041b244";
-const MODEL_BYTES = 1_787_566_590;
-const MODEL_URL = `https://huggingface.co/${MODEL}/resolve/${REVISION}/onnx/model_q4.onnx`;
+import { MODEL, MODEL_BASE, MODEL_BYTES, MODEL_URL, REVISION } from "./aiModelConfig";
 
 type Transformers = typeof import("@huggingface/transformers");
 type Generator = Awaited<ReturnType<typeof createGenerator>>;
@@ -40,7 +36,7 @@ async function cacheWeights() {
     beforeDownload: async (missing) => {
       const storage = await self.navigator.storage.estimate();
       if (storage.quota !== undefined && storage.usage !== undefined && storage.quota - storage.usage < missing + MODEL_BYTES + 100_000_000) {
-        throw new Error("Not enough browser storage for the 1.8 GB model (extra space is needed while finishing). Free space or use a browser with a larger storage quota.");
+        throw new Error(`Not enough browser storage for the ${Math.round(MODEL_BYTES / 1e6)} MB model (extra space is needed while finishing). Free space or use a browser with a larger storage quota.`);
       }
     },
   });
@@ -48,7 +44,7 @@ async function cacheWeights() {
 
 async function cachedModel() {
   const cache = await caches.open("transformers-cache");
-  const base = `https://huggingface.co/${MODEL}/resolve/${REVISION}/`;
+  const base = MODEL_BASE;
   const files = [...new Set(["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_q4.onnx", ...loadedFiles])];
   return (await Promise.all(files.map((file) => cache.match(base + file)))).every(Boolean);
 }
@@ -61,7 +57,7 @@ async function load() {
   env.allowLocalModels = true;
   if (!env.backends.onnx.wasm) throw new Error("ONNX WebAssembly runtime is unavailable.");
   env.backends.onnx.wasm.wasmPaths = new URL("/ai-runtime/", self.location.origin).href;
-  env.backends.onnx.wasm.numThreads = 1;
+  env.backends.onnx.wasm.numThreads = 2;
   loadedFiles.clear();
   await cacheWeights();
   self.postMessage({ type: "initializing" });
