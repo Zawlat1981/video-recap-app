@@ -1,16 +1,12 @@
 import { modelDownloadResponse } from "./aiModelDownload";
+import { extractionMessages, memoryPrompt, parseBible } from "./aiMemory";
+import type { ModelMemory } from "./aiMemory";
+import { SYSTEM_PROMPT } from "./aiPrompt";
 
 const MODEL = "onnx-community/Qwen2.5-1.5B-Instruct";
 const REVISION = "d54957e3af1be04546436e874a60fe386041b244";
 const MODEL_BYTES = 1_787_566_590;
 const MODEL_URL = `https://huggingface.co/${MODEL}/resolve/${REVISION}/onnx/model_q4.onnx`;
-const SYSTEM_PROMPT = `You are an expert Film Director and Prompt Engineer for Google Flow (Veo).
-Turn the user's story idea into 2 or 3 cinematic scenes. For each scene, provide:
-Scene Summary: a concise summary in Burmese.
-Set Design & Costume: in English, describe the environment, lighting, character appearance, and clothing.
-Google Flow Video Prompt: one ready-to-copy English paragraph describing the subject, action, set design, lighting, camera angle, and cinematic style. Keep any spoken dialogue in Burmese inside quotation marks.
-Keep characters and costumes consistent across scenes.
-For follow-up requests, continue the same story using the earlier messages. Keep character names, outfits and plot unless the user changes them, and write only the scenes or changes requested.`;
 
 type Transformers = typeof import("@huggingface/transformers");
 type Generator = Awaited<ReturnType<typeof createGenerator>>;
@@ -74,24 +70,38 @@ async function load() {
   self.postMessage({ type: "ready", workerUrl: self.location.href });
 }
 
-self.onmessage = async (event: MessageEvent<{ type: "load" } | { type: "generate"; messages: { role: "user" | "assistant"; content: string }[] }>) => {
+async function run(messages: { role: "system" | "user" | "assistant"; content: string }[], maxTokens: number) {
+  if (!generator) throw new Error("Load the offline AI first.");
+  const result = await generator(messages, { max_new_tokens: maxTokens, do_sample: false });
+  const first = result[0];
+  if (Array.isArray(first) || !first) throw new Error("Invalid AI output.");
+  const text = first.generated_text;
+  const output = typeof text === "string" ? text : text[text.length - 1]?.content;
+  return typeof output === "string" ? output.trim() : "";
+}
+
+type GenerateMessage = { type: "generate"; messages: { role: "user" | "assistant"; content: string }[]; memory: ModelMemory };
+
+self.onmessage = async (event: MessageEvent<{ type: "load" } | GenerateMessage>) => {
   if (working) return;
   working = true;
   try {
     if (event.data.type === "load") {
       if (!generator) await load();
     } else {
-      if (!generator) throw new Error("Load the offline AI first.");
-      const result = await generator([
-        { role: "system", content: SYSTEM_PROMPT },
-        ...event.data.messages,
-      ], { max_new_tokens: 700, do_sample: false });
-      const first = result[0];
-      if (Array.isArray(first) || !first) throw new Error("Invalid AI output.");
-      const text = first.generated_text;
-      const output = typeof text === "string" ? text : text[text.length - 1]?.content;
-      if (typeof output !== "string" || !output.trim()) throw new Error("AI returned an empty script. Try another idea.");
-      self.postMessage({ type: "result", text: output.trim() });
+      const { messages, memory } = event.data;
+      const output = await run([{ role: "system", content: SYSTEM_PROMPT + memoryPrompt(memory) }, ...messages], 700);
+      if (!output) throw new Error("AI returned an empty script. Try another idea.");
+      self.postMessage({ type: "result", text: output });
+      // The script is already delivered; a failed memory update must not discard it.
+      let storyBible = memory.storyBible;
+      try {
+        const lastUser = [...messages].reverse().find((item) => item.role === "user")?.content ?? "";
+        storyBible = parseBible(await run(extractionMessages(storyBible, lastUser, output), 300), storyBible);
+      } catch {
+        // Keep the previous story bible.
+      }
+      self.postMessage({ type: "memory", storyBible });
     }
   } catch (error) {
     self.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });

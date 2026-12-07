@@ -1,22 +1,47 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, Download, Sparkles, Trash2 } from "lucide-react";
+import { Brain, Copy, Download, FileDown, Plus, RotateCcw, Sparkles, ThumbsUp, Trash2 } from "lucide-react";
 import { requestPersistentStorage } from "./aiStorage";
-import { contextMessages, loadChat, saveChat } from "./aiChat";
+import { contextMessages } from "./aiChat";
 import type { ChatMessage } from "./aiChat";
+import { appendLine, learnFromUser, loadMemory, saveMemory, SECTION_CHARS, emptyMemory } from "./aiMemory";
+import type { DirectorRules, Memory, StoryBible } from "./aiMemory";
+import { SYSTEM_PROMPT } from "./aiPrompt";
+import { addExample, anonymize, buildExample, DATASET_KEY, loadExamples, loadShareOptIn, QUEUE_KEY, saveExamples, saveShareOptIn, toJsonl } from "./aiDataset";
+import type { TrainingExample } from "./aiDataset";
 
-type Status = "not-loaded" | "loading" | "ready" | "generating";
+type Status = "not-loaded" | "loading" | "ready" | "generating" | "learning";
 type WorkerMessage =
   | { type: "progress"; loaded: number; total: number }
   | { type: "initializing" }
   | { type: "ready"; workerUrl: string }
   | { type: "result"; text: string }
+  | { type: "memory"; storyBible: StoryBible }
   | { type: "error"; message: string };
 
+const FIELDS = [
+  ["storyBible", "characters", "Characters (အမည်၊ ပုံပန်း၊ အဝတ်အစား)"],
+  ["storyBible", "locations", "Locations"],
+  ["storyBible", "plot", "Plot summary"],
+  ["directorRules", "rules", "Director's rules / style"],
+  ["directorRules", "lessons", "Lessons learned"],
+] as const;
+
+const timestamp = () => Date.now();
+
 export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: string) => void }) {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadChat(typeof localStorage === "undefined" ? undefined : localStorage));
-  const messagesRef = useRef(messages);
+  const [memory, setMemory] = useState<Memory>(() => loadMemory(typeof localStorage === "undefined" ? undefined : localStorage));
+  const memoryRef = useRef(memory);
+  const [examples, setExamples] = useState<TrainingExample[]>(() => loadExamples(typeof localStorage === "undefined" ? undefined : localStorage, DATASET_KEY));
+  const examplesRef = useRef(examples);
+  const [queue, setQueue] = useState<TrainingExample[]>(() => loadExamples(typeof localStorage === "undefined" ? undefined : localStorage, QUEUE_KEY));
+  const queueRef = useRef(queue);
+  const [share, setShare] = useState(() => typeof localStorage !== "undefined" && loadShareOptIn(localStorage));
+  const shareRef = useRef(share);
+  const messages = memory.chatHistory;
+  const [drawer, setDrawer] = useState(false);
+  const [newRule, setNewRule] = useState("");
   const pending = useRef<ChatMessage | null>(null);
   const threadEnd = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<Status>("not-loaded");
@@ -29,10 +54,54 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   useEffect(() => () => { loadId.current++; worker.current?.terminate(); worker.current = null; }, []);
   useEffect(() => { threadEnd.current?.scrollIntoView?.({ block: "nearest" }); }, [messages, status]);
 
-  function updateMessages(next: ChatMessage[]) {
-    messagesRef.current = next;
-    setMessages(next);
-    const error = saveChat(localStorage, next);
+  function saveExample(history: ChatMessage[], assistantId: string, rules: DirectorRules) {
+    const index = history.findIndex((item) => item.id === assistantId);
+    if (index < 1) return;
+    const example = buildExample(assistantId, SYSTEM_PROMPT, contextMessages(history.slice(0, index + 1)), `${rules.rules}\n${rules.lessons}`, timestamp());
+    const nextExamples = addExample(examplesRef.current, example);
+    if (nextExamples === examplesRef.current) return;
+    examplesRef.current = nextExamples;
+    setExamples(nextExamples);
+    let error = saveExamples(localStorage, DATASET_KEY, nextExamples);
+    if (shareRef.current) {
+      queueRef.current = addExample(queueRef.current, anonymize(example));
+      setQueue(queueRef.current);
+      error ||= saveExamples(localStorage, QUEUE_KEY, queueRef.current);
+    }
+    setMessage(error || "Saved as a training example.");
+  }
+
+  function toggleShare(enabled: boolean) {
+    shareRef.current = enabled;
+    setShare(enabled);
+    const error = saveShareOptIn(localStorage, enabled);
+    if (error) setMessage(error);
+  }
+
+  function exportDataset() {
+    const url = URL.createObjectURL(new Blob([toJsonl(examplesRef.current)], { type: "application/jsonl" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "clipnest-director-dataset.jsonl";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  function clearDataset() {
+    if (!window.confirm("စုဆောင်းထားသော Training Examples နှင့် Share queue အားလုံး ဖျက်ပါမည်။ ဆက်လုပ်မလား။")) return;
+    examplesRef.current = [];
+    queueRef.current = [];
+    setExamples([]);
+    setQueue([]);
+    setMessage(saveExamples(localStorage, DATASET_KEY, []) || saveExamples(localStorage, QUEUE_KEY, []));
+  }
+
+  function updateMemory(next: Memory) {
+    memoryRef.current = next;
+    setMemory(next);
+    const error = saveMemory(localStorage, next);
     if (error) setMessage(error);
   }
 
@@ -78,15 +147,27 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
           }
         }
         if (data.type === "result") {
+          const current = memoryRef.current;
+          const userText = pending.current?.content ?? "";
+          const isFirst = current.chatHistory.length <= 1;
           pending.current = null;
-          updateMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", content: data.text, createdAt: Date.now() }]);
+          const assistant: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: data.text, createdAt: timestamp() };
+          const rules = isFirst ? current.directorRules : learnFromUser(current.directorRules, userText);
+          const nextMemory = { ...current, directorRules: rules, chatHistory: [...current.chatHistory, assistant] };
+          updateMemory(nextMemory);
+          // A correction followed by a regenerated answer is a high-value training pair.
+          if (rules.lessons !== current.directorRules.lessons) saveExample(nextMemory.chatHistory, assistant.id, rules);
+          setStatus("learning");
+        }
+        if (data.type === "memory") {
+          updateMemory({ ...memoryRef.current, storyBible: data.storyBible });
           setStatus("ready");
         }
         if (data.type === "error") {
           if (pending.current) {
             const failed = pending.current;
             pending.current = null;
-            updateMessages(messagesRef.current.filter((item) => item.id !== failed.id));
+            updateMemory({ ...memoryRef.current, chatHistory: memoryRef.current.chatHistory.filter((item) => item.id !== failed.id) });
             setIdea(failed.content);
           }
           setMessage(data.message);
@@ -116,19 +197,44 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     if (!idea.trim() || !worker.current || status !== "ready") return;
     setMessage("");
     setStatus("generating");
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: idea.trim(), createdAt: Date.now() };
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: idea.trim(),     createdAt: timestamp() };
     pending.current = userMessage;
-    const next = [...messagesRef.current, userMessage];
-    updateMessages(next);
+    const next = { ...memoryRef.current, chatHistory: [...memoryRef.current.chatHistory, userMessage] };
+    updateMemory(next);
     setIdea("");
-    worker.current.postMessage({ type: "generate", messages: contextMessages(next) });
+    worker.current.postMessage({
+      type: "generate",
+      messages: contextMessages(next.chatHistory),
+      memory: { storyBible: next.storyBible, directorRules: next.directorRules },
+    });
   }
 
-  function newStory() {
-    if (status === "generating" || !messagesRef.current.length) return;
-    if (!window.confirm("New Story လုပ်လျှင် သိမ်းထားသော chat history အားလုံး ဖျက်ပါမည်။ ဆက်လုပ်မလား။")) return;
-    updateMessages([]);
+  const busy = status === "generating" || status === "learning";
+
+  function clearChat() {
+    if (busy || !memoryRef.current.chatHistory.length) return;
+    if (!window.confirm("Chat ကိုသာ ဖျက်ပါမည်။ AI ၏ Story Bible နှင့် သင်ယူထားသော စည်းမျဉ်းများ ကျန်ရှိပါမည်။ ဆက်လုပ်မလား။")) return;
+    updateMemory({ ...memoryRef.current, chatHistory: [] });
     setMessage("");
+  }
+
+  function resetMemory() {
+    if (busy) return;
+    if (!window.confirm("Memory အားလုံး (chat၊ Story Bible၊ စည်းမျဉ်းများ) ကို ဖျက်ပါမည်။ ပြန်မရနိုင်ပါ။ ဆက်လုပ်မလား။")) return;
+    updateMemory(emptyMemory());
+    setMessage("");
+  }
+
+  function editField(group: "storyBible" | "directorRules", key: string, value: string) {
+    const current = memoryRef.current;
+    updateMemory({ ...current, [group]: { ...current[group], [key]: value.slice(0, SECTION_CHARS) } });
+  }
+
+  function addRule() {
+    if (busy || !newRule.trim()) return;
+    const current = memoryRef.current;
+    updateMemory({ ...current, directorRules: { ...current.directorRules, rules: appendLine(current.directorRules.rules, newRule) } });
+    setNewRule("");
   }
 
   async function copy(text: string) {
@@ -141,8 +247,29 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   }
 
   return <div className="editor-fields">
-    <div className="editor-section-head"><button className="editor-secondary" type="button" disabled={status === "generating" || !messages.length} onClick={newStory}><Trash2 size={16} /> New Story / Clear History</button></div>
-    <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Not Loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : "Offline Ready"}</span></div>
+    <div className="editor-section-head">
+      <button className="editor-secondary" type="button" disabled={busy || !messages.length} onClick={clearChat}><Trash2 size={16} /> Clear Chat Only</button>
+      <button className="editor-secondary" type="button" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Brain size={16} /> Memory / Train AI</button>
+    </div>
+    {drawer && <div className="editor-ai-memory" aria-label="AI Memory & Learned Rules">
+      <p className="editor-hint">ဒီအချက်အလက်များကို ဒီစက်ထဲမှာသာ သိမ်းပြီး generate တိုင်း AI ထံ ထည့်ပေးပါသည်။ ပြင်ဆင်နိုင်ပါသည်။</p>
+      {FIELDS.map(([group, key, label]) => <label key={key}>{label}
+        <textarea rows={3} maxLength={SECTION_CHARS} disabled={busy} value={memory[group][key as never]} onChange={(event) => editField(group, key, event.target.value)} />
+      </label>)}
+      <div className="editor-ai-add-rule">
+        <input aria-label="New rule" maxLength={200} value={newRule} disabled={busy} onChange={(event) => setNewRule(event.target.value)} placeholder="e.g. Hero wears a black leather jacket" />
+        <button className="editor-secondary" type="button" disabled={busy || !newRule.trim()} onClick={addRule}><Plus size={16} /> Add rule</button>
+      </div>
+      <div className="editor-ai-dataset">
+        <strong>Collected Training Examples: {examples.length}</strong>
+        <button className="editor-secondary" type="button" disabled={!examples.length} onClick={exportDataset}><FileDown size={16} /> Export Training Dataset (.jsonl)</button>
+        <label className="editor-ai-share"><input type="checkbox" checked={share} onChange={(event) => toggleShare(event.target.checked)} /> Help Train Future Pro AI (Share Anonymous Script Improvements)</label>
+        <p className="editor-hint">ပိတ်ထားသည်ကို မူလအတိုင်းထားပါသည်။ ဖွင့်ပါက နောက်ပိုင်း သိမ်းသော example များ၏ email၊ link၊ ဖုန်းနံပါတ် ကို ဖယ်ထုတ်ပြီး ဒီစက်ထဲ queue ထဲ ထည့်ထားပါမည် ({queue.length} queued)။ Cloud sync ကို မဖွင့်သေးသဖြင့် ဒေတာ မည်သည့်နေရာသို့မှ မပို့ပါ။ ပုံမှန်စာသားထဲရှိ ကိုယ်ရေးကိုယ်တာ အချက်များ အားလုံး မဖယ်နိုင်ပါ။</p>
+        <button className="editor-secondary" type="button" disabled={!examples.length && !queue.length} onClick={clearDataset}><Trash2 size={16} /> Clear Training Data</button>
+      </div>
+      <button className="editor-secondary" type="button" disabled={busy} onClick={resetMemory}><RotateCcw size={16} /> Reset Full Memory</button>
+    </div>}
+    <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Not Loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
     <p>ပထမအကြိမ်တွင် AI model 1.8 GB ခန့် download လုပ်ရပါမည်။ ဖုန်း storage နှင့် memory လုံလောက်ရန် လိုအပ်ပါသည်။</p>
     <button className="editor-secondary" type="button" disabled={status !== "not-loaded"} onClick={() => void load()}><Download size={16} /> Download / Load Offline AI (1.5B)</button>
     {status === "loading" && <div className="editor-ai-progress"><span>{progress === null ? "Preparing model..." : `Model file: ${progress}%`}</span><progress aria-label="AI model download progress" max={100} {...(progress === null ? {} : { value: progress })} /></div>}
@@ -150,8 +277,9 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       {!messages.length && <p className="editor-hint">Chat history ကို ဒီစက်ထဲမှာသာ သိမ်းထားပါမည်။ ဇာတ်လမ်းအစကို ရေးပြီး ဆက်ရေးခိုင်းနိုင်ပါသည်။</p>}
       {messages.map((item) => item.role === "user"
         ? <div key={item.id} className="editor-ai-user">{item.content}</div>
-        : <div key={item.id} className="editor-ai-output"><div className="editor-section-head"><strong>AI Director</strong><button className="editor-secondary" type="button" onClick={() => void copy(item.content)}><Copy size={16} /> Copy Prompt</button></div><pre>{item.content}</pre></div>)}
+        : <div key={item.id} className="editor-ai-output"><div className="editor-section-head"><strong>AI Director</strong><div className="editor-ai-actions"><button className="editor-secondary" type="button" disabled={examples.some((example) => example.id === item.id)} onClick={() => saveExample(memoryRef.current.chatHistory, item.id, memoryRef.current.directorRules)}><ThumbsUp size={16} /> {examples.some((example) => example.id === item.id) ? "Saved" : "Save as Pro Example"}</button><button className="editor-secondary" type="button" onClick={() => void copy(item.content)}><Copy size={16} /> Copy Prompt</button></div></div><pre>{item.content}</pre></div>)}
       {status === "generating" && <p className="editor-hint" role="status">AI Director is writing...</p>}
+      {status === "learning" && <p className="editor-hint" role="status">AI Director is updating memory...</p>}
       <div ref={threadEnd} />
     </div>
     <label>Story idea / follow-up (မြန်မာ / English)<textarea rows={4} maxLength={4000} value={idea} onChange={(event) => setIdea(event.target.value)} placeholder="ဇာတ်လမ်းအကြံအစည် သို့မဟုတ် “Write Scene 3 next” ဟု ရေးပါ…" /></label>
