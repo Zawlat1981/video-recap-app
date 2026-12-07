@@ -50,11 +50,13 @@ npx cap open android  # then build/run from Android Studio
 
 Requirements: JDK 21, Android SDK 36 and NDK (installed through Android Studio), an arm64-v8a or x86_64 device. The static export excludes `src/app/api` (the legacy backend routes), so those backend-only panels do not work in the APK.
 
+The Android build uses Kotlin 2.3.20 to match the Kotlin metadata published with `llamacpp-kotlin:0.4.0` on Maven Central. Older Kotlin compilers cannot read this artifact.
+
 - `src/services/aiEngine.ts` picks the engine (`window.NativeLLM` or Capacitor platform `android` means native). `webEngine.ts`, `nativeEngine.ts` and the shared Director pipeline `aiDirector.ts` live beside it.
 - Bridge contract (`android/app/src/main/java/com/clipnest/app/NativeLLMInterface.java`): JS calls `NativeLLM.request(id, method, argsJson)` with `status | download | load | generate | unload | deleteModel | cancel`; Java replies through `window.NativeLLMCallback(id, kind, payloadJson)` where kind is `progress | token | result | error`.
 - The model is downloaded (resumable, `.part` file) into `getFilesDir()`.
 
-Status: the TypeScript side is built and tested here (including against a mock bridge). The Java/Kotlin/Gradle code could not be compiled or run in this environment (no Android SDK), so it has not been verified on a device.
+Status: the TypeScript side is built and tested here (including against a mock bridge). The Android Java and Kotlin sources compile, but have not been verified on a device.
 
 ## Deploy the legacy backend to Render
 

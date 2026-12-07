@@ -22,22 +22,22 @@ class LlamaRunner(contentResolver: ContentResolver) {
         fun onError(message: String)
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val flow = MutableSharedFlow<LlamaHelper.LLMEvent>(
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val flow: MutableSharedFlow<LlamaHelper.LLMEvent> = MutableSharedFlow(
         replay = 0,
         extraBufferCapacity = 256,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    private val helper = LlamaHelper(contentResolver = contentResolver, scope = scope, sharedFlow = flow)
+    private val helper: LlamaHelper = LlamaHelper(contentResolver = contentResolver, scope = scope, sharedFlow = flow)
     private var collector: Job? = null
 
     @Volatile
-    var loaded = false
+    var loaded: Boolean = false
         private set
 
     fun load(model: File, contextLength: Int, onLoaded: Runnable, onError: (String) -> Unit) {
         try {
-            helper.load(path = Uri.fromFile(model).toString(), contextLength = contextLength) {
+            helper.load(path = Uri.fromFile(model).toString(), contextLength = contextLength) { _: Long ->
                 loaded = true
                 onLoaded.run()
             }
@@ -49,8 +49,8 @@ class LlamaRunner(contentResolver: ContentResolver) {
     fun generate(prompt: String, listener: Listener) {
         collector?.cancel()
         collector = scope.launch {
-            val job = launch(start = CoroutineStart.UNDISPATCHED) {
-                flow.first { event ->
+            val job: Job = launch(start = CoroutineStart.UNDISPATCHED) {
+                flow.first { event: LlamaHelper.LLMEvent ->
                     when (event) {
                         is LlamaHelper.LLMEvent.Ongoing -> {
                             listener.onToken(event.word)
