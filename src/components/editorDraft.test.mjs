@@ -35,7 +35,7 @@ test("moving to a position keeps the selected clip selected in both directions",
 test("images are initialized as photo clips and replacement resets photo settings", () => {
   const photo = new File(["image"], "photo.jpg", { type: "image/jpeg" });
   const created = createProjectClip(photo, "p");
-  assert.deepEqual(created.photo, { duration: 5, zoom: false });
+  assert.deepEqual(created.photo, { duration: 5, zoom: false, framing: "blur", positionX: 35, positionY: 35 });
   assert.equal(created.end, 5);
   const video = new File(["video"], "video.mp4", { type: "video/mp4" });
   assert.equal(replaceProjectClip({ clips: [created], selected: 0 }, "p", video, "v").clips[0].photo, undefined);

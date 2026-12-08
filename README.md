@@ -15,9 +15,13 @@ Run frontend checks with `npm run lint`, `npx tsc --noEmit`, and `npm run build`
 
 ## Use on Vercel and mobile
 
-In **Merge Clips**, add photos and videos together, reorder or replace them, and set each photo to 1–120 seconds with optional Smooth Zoom. Photos use a centered cover crop matching the export aspect ratio. Preview continues to the next clip and synchronizes added music, voice and captions when preceding clip durations are available; the global speed also affects photo duration. Export timing is limited to the selected frame rate. Photo settings and files are saved in the draft. Image decoding depends on browser support, and mixed photo exports use the CPU compatibility renderer, which may be slow or memory-intensive on phones.
+In **Merge Clips**, add photos and videos together, reorder or replace them, and set each photo to 1–120 seconds with optional Smooth Zoom. Preview continues to the next clip and synchronizes added music, voice and captions when preceding clip durations are available; the global speed also affects photo duration. Export timing is limited to the selected frame rate. Photo settings and files are saved in the draft. Image decoding depends on browser support, and mixed photo exports use the CPU compatibility renderer, which may be slow or memory-intensive on phones.
 
 Selected photos are converted to JPEG data URLs for preview and export; transparent areas are flattened to white. HEIC/HEIF support depends on the device's decoder; convert unsupported photos to JPEG or PNG before importing. Large photos and exports may require substantial memory.
+
+New photos default to Fit + Blur BG; Fill / Crop offers horizontal and vertical positioning, and Fit Original adds black bars. Existing drafts retain their centered crop. Preview and export share the framing renderer; Smooth Zoom can crop the composed frame.
+
+In **Text & Fonts**, Auto-Captions sends the selected voiceover to Google Gemini after confirmation, using the key in AI settings. It requires internet and an audio file of at most 14 MiB; existing subtitles are retained. Review the generated text and timestamps, edit each card and press Save, or Jump to its start on the preview timeline. Recognition and timing can be inaccurate.
 
 In **Audio & Voice**, choose or record a voiceover and optionally add background music. Voice volume defaults to 100% (up to 150%); background music defaults to 12% and loops to the end of the video. Existing drafts with music retain their previous 100% music volume.
 

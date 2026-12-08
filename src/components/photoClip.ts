@@ -1,4 +1,4 @@
-import type { Clip } from "./editorDraft";
+import type { Clip, PhotoSettings } from "./editorDraft";
 
 export function photoVideoFilter(index: number, clip: Clip, width: number, height: number, fps: number): string {
   if (!clip.photo) throw new Error("Photo settings are missing.");
@@ -69,7 +69,27 @@ export async function preparePhoto(file: File): Promise<File> {
   return result;
 }
 
-export async function photoAsPng(file: File, width: number, height: number, dataUrl?: string): Promise<Blob> {
+export function drawPhoto(ctx: CanvasRenderingContext2D, image: HTMLImageElement, width: number, height: number, photo: PhotoSettings) {
+    const cover = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    const contain = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, width, height);
+    if (photo.framing === "blur") {
+      ctx.save();
+      ctx.filter = `blur(${Math.max(width, height) * 0.025}px)`;
+      const scale = cover * 1.15;
+      ctx.drawImage(image, (width - image.naturalWidth * scale) / 2, (height - image.naturalHeight * scale) / 2, image.naturalWidth * scale, image.naturalHeight * scale);
+      ctx.restore();
+    }
+    const scale = photo.framing === "fill" ? cover : contain;
+    const w = image.naturalWidth * scale;
+    const h = image.naturalHeight * scale;
+    const x = photo.framing === "fill" ? (width - w) * photo.positionX / 100 : (width - w) / 2;
+    const y = photo.framing === "fill" ? (height - h) * photo.positionY / 100 : (height - h) / 2;
+    ctx.drawImage(image, x, y, w, h);
+}
+
+export async function photoAsPng(file: File, width: number, height: number, photo: PhotoSettings, dataUrl?: string): Promise<Blob> {
     const image = await loadImage(dataUrl ?? await photoDataUrl(file));
     if (!image.naturalWidth || !image.naturalHeight) throw new Error(`Invalid photo: ${file.name}`);
     const canvas = document.createElement("canvas");
@@ -77,9 +97,6 @@ export async function photoAsPng(file: File, width: number, height: number, data
     canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Photo rendering is unavailable.");
-    const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
-    const w = image.naturalWidth * scale;
-    const h = image.naturalHeight * scale;
-    ctx.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+    drawPhoto(ctx, image, width, height, photo);
     return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error(`Cannot prepare photo: ${file.name}`)), "image/png"));
 }

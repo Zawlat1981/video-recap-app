@@ -1,4 +1,5 @@
-export type PhotoSettings = { duration: number; zoom: boolean };
+export type PhotoFraming = "blur" | "fill" | "fit";
+export type PhotoSettings = { duration: number; zoom: boolean; framing: PhotoFraming; positionX: number; positionY: number };
 export type Clip = { id: string; sourceId?: string; file: File; start: number; end: number | null; rangeStart?: number; rangeEnd?: number | null; photo?: PhotoSettings; imageDataUrl?: string };
 export type ClipState = { clips: Clip[]; selected: number };
 
@@ -9,7 +10,7 @@ export function validPhotoDuration(value: unknown): value is number {
 export function createProjectClip(file: File, id: string): Clip {
   const isImage = file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(file.name);
   return isImage
-    ? { id, sourceId: id, file, start: 0, end: 5, rangeStart: 0, rangeEnd: 5, photo: { duration: 5, zoom: false } }
+    ? { id, sourceId: id, file, start: 0, end: 5, rangeStart: 0, rangeEnd: 5, photo: { duration: 5, zoom: false, framing: "blur", positionX: 35, positionY: 35 } }
     : { id, sourceId: id, file, start: 0, end: null, rangeStart: 0, rangeEnd: null };
 }
 
@@ -93,6 +94,8 @@ function validStoredProject(value: unknown): value is StoredProject {
       if (!clip.photo || typeof clip.photo !== "object") return false;
       const photo = clip.photo as Record<string, unknown>;
       if (!validPhotoDuration(photo.duration) || typeof photo.zoom !== "boolean" ||
+        (photo.framing !== undefined && !["blur", "fill", "fit"].includes(String(photo.framing))) ||
+        [photo.positionX, photo.positionY].some((value) => value !== undefined && (!number(value) || (value as number) < 0 || (value as number) > 100)) ||
         clip.start !== 0 || clip.end !== photo.duration) return false;
     }
     ids.add(clip.id);
@@ -202,6 +205,7 @@ export async function loadDraft(): Promise<EditorProject | File | null> {
       clips: stored.clips.map((clip) => ({
         ...clip, sourceId: clip.sourceId ?? clip.id, rangeStart: clip.rangeStart ?? 0,
         rangeEnd: clip.rangeEnd ?? null, file: restoreFile(`clip:${clip.sourceId ?? clip.id}`, clip.file),
+        photo: clip.photo ? { ...clip.photo, framing: clip.photo.framing ?? "fill", positionX: clip.photo.positionX ?? 50, positionY: clip.photo.positionY ?? 50 } : undefined,
       })),
       captions: stored.captions.map((item) => ({
         id: item.id, text: item.text, start: item.start, end: item.end, size: item.size, color: item.color, x: item.x, y: item.y,

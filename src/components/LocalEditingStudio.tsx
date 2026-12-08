@@ -18,6 +18,10 @@ import { nativeExportBridge, saveNativeVideo, shareNativeVideo } from "./nativeE
 import { extraAudioFilters } from "./audioMix";
 import { previewTimelineTime } from "./previewTimeline";
 import { usePreviewAudio } from "./usePreviewAudio";
+import { CaptionReviewCard } from "./CaptionReviewCard";
+import { transcribeAudio } from "../services/autoCaptions";
+import { GEMINI_KEY } from "../services/geminiEngine";
+import type { PhotoSettings } from "./editorDraft";
 
 type Tool = "cut" | "merge" | "text" | "audio" | "export" | "ai";
 type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }[] };
@@ -161,6 +165,8 @@ export function LocalEditingStudio() {
   const [preview, setPreview] = useState<{ id: string; url: string } | null>(null);
   const [time, setTime] = useState(0);
   const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [captionBusy, setCaptionBusy] = useState(false);
+  const [photoSeek, setPhotoSeek] = useState<{ clipId: string; time: number; id: number } | null>(null);
   const [previewDurations, setPreviewDurations] = useState<Map<string, number>>(() => new Map());
   const [draftState, setDraftState] = useState<"loading" | "ready" | "error" | "clearing">("loading");
   const [saveStatus, setSaveStatus] = useState("");
@@ -179,6 +185,7 @@ export function LocalEditingStudio() {
   const importedFace = useRef<FontFace | null>(null);
   const fontRequest = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingJump = useRef<{ clipId: string; time: number } | null>(null);
   const previewingTrimStart = useRef(false);
   const autoPlayNext = useRef(false);
   const clipList = useRef<HTMLOListElement | null>(null);
@@ -491,13 +498,55 @@ export function LocalEditingStudio() {
     setSelected((current) => Math.max(0, current > index ? current - 1 : current === index ? Math.min(index, clips.length - 2) : current));
   }
 
-  function updatePhoto(index: number, update: { duration?: number; zoom?: boolean }) {
+  function updatePhoto(index: number, update: Partial<PhotoSettings>) {
     const clip = clips[index];
     if (!clip?.photo) return;
     const photo = { ...clip.photo, ...update };
-    if (photo.duration === clip.photo.duration && photo.zoom === clip.photo.zoom) return;
+    if (Object.keys(update).every((key) => photo[key as keyof PhotoSettings] === clip.photo![key as keyof PhotoSettings])) return;
     rememberClips();
     setClips((items) => items.map((item, i) => i === index ? { ...item, photo, end: photo.duration, rangeEnd: photo.duration } : item));
+  }
+
+  function jumpToCaption(target: number) {
+    let remaining = target * speed;
+    for (let i = 0; i < clips.length; i++) {
+      const clip = clips[i];
+      const clipEnd = clip.end ?? previewDurations.get(clip.id);
+      if (clipEnd === undefined || !Number.isFinite(clipEnd)) { setMessage("Video ကြာချိန်ကို ဖတ်ရန် စောင့်ပြီး ထပ်ကြိုးစားပါ။"); return; }
+      const length = clipEnd - clip.start;
+      if (remaining < length || (i === clips.length - 1 && remaining <= length)) {
+        const position = clip.start + remaining;
+        autoPlayNext.current = false;
+        pendingJump.current = null;
+        videoRef.current?.pause();
+        setPreviewPlaying(false);
+        setSelected(i);
+        setTime(position);
+        if (clip.photo) setPhotoSeek({ clipId: clip.id, time: position, id: Date.now() });
+        else if (i === selected && videoRef.current) videoRef.current.currentTime = position;
+        else pendingJump.current = { clipId: clip.id, time: position };
+        setMessage("");
+        return;
+      }
+      remaining -= length;
+    }
+    setMessage("Subtitle start is outside the video timeline.");
+  }
+
+  async function autoCaptions() {
+    if (!voice) { setMessage("Audio & Voice တွင် voiceover အသံဖိုင်ထည့်ပါ။"); return; }
+    let key: string;
+    try { key = localStorage.getItem(GEMINI_KEY) || process.env.VITE_GEMINI_API_KEY || ""; }
+    catch { setMessage("Gemini key ကို ဖတ်မရပါ။ AI settings ကို စစ်ပါ။"); return; }
+    if (!key) { setMessage("AI settings တွင် Gemini API key ထည့်ပါ။"); return; }
+    if (!window.confirm("Voiceover audio ကို Google Gemini သို့ ပို့၍ စာတန်းထိုးမည်။ ဆက်လုပ်မလား?")) return;
+    setCaptionBusy(true);
+    try {
+      const generated = await transcribeAudio(key, voice);
+      setCaptions((existing) => [...existing, ...generated.map((item) => ({ ...newCaption(), ...item, y: 85 }))]);
+      setMessage(`${generated.length} subtitles added. Review timestamps and text before export.`);
+    } catch (error) { setMessage(`Auto-captions မရပါ။ ${error instanceof Error ? error.message : String(error)}`); }
+    finally { setCaptionBusy(false); }
   }
 
   function advancePreview() {
@@ -775,7 +824,7 @@ export function LocalEditingStudio() {
       const inputs: { name: string; data: Blob }[] = [];
       for (const [i, clip] of selectedClips.entries()) {
         checkCancelled();
-        inputs.push({ name: clip.photo ? `clip${i}.png` : `clip${i}`, data: clip.photo ? await photoAsPng(clip.file, width, height, clip.imageDataUrl) : clip.file });
+        inputs.push({ name: clip.photo ? `clip${i}.png` : `clip${i}`, data: clip.photo ? await photoAsPng(clip.file, width, height, clip.photo, clip.imageDataUrl) : clip.file });
       }
       if (!extractAudio && music) inputs.push({ name: "music", data: music });
       if (!extractAudio && voice) inputs.push({ name: "voice", data: new File([voice], "voice", { type: voice.type }) });
@@ -1004,7 +1053,7 @@ export function LocalEditingStudio() {
     <main className="editor-app">
       <header className="editor-header">
         <div className="editor-brand"><span><Clapperboard size={22} /></span><div><strong>ClipNest</strong><small>LOCAL VIDEO STUDIO</small></div></div>
-        <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending} onClick={() => void newProject()}>Clear Draft / New Project</button>
+        <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending || captionBusy} onClick={() => void newProject()}>Clear Draft / New Project</button>
       </header>
       {saveStatus && <p className="editor-draft-status" role="status">{saveStatus}</p>}
       {exportWarning && <p className="editor-message" role="status">{exportWarning}</p>}
@@ -1036,7 +1085,7 @@ export function LocalEditingStudio() {
             <div className="editor-preview" style={currentClip?.photo ? { aspectRatio: ratio.replace(":", " / ") } : undefined}>
               {preview && currentClip && preview.id === currentClip.id ? (
                 <>
-                  {currentClip.photo ? <PhotoPreview key={`${currentClip.id}:${currentClip.photo.duration}`} url={preview.url} duration={currentClip.photo.duration} zoom={currentClip.photo.zoom} speed={speed} autoPlay={autoPlayNext.current} colorFilter={colorPreview} onPlayback={setPreviewPlaying} onTime={(position) => { autoPlayNext.current = false; setTime(position); }} onFinish={advancePreview} onError={() => setMessage("ဓာတ်ပုံကို ဖွင့်မရပါ။ အခြားဖိုင်တစ်ခု ရွေးပါ။")} /> :
+                  {currentClip.photo ? <PhotoPreview key={`${currentClip.id}:${currentClip.photo.duration}`} url={preview.url} photo={currentClip.photo} width={dimensions(ratio, "720p")[0]} height={dimensions(ratio, "720p")[1]} seekTo={photoSeek?.clipId === currentClip.id ? photoSeek : null} speed={speed} autoPlay={autoPlayNext.current} colorFilter={colorPreview} onPlayback={setPreviewPlaying} onTime={(position) => { autoPlayNext.current = false; setTime(position); }} onSeekApplied={() => setPhotoSeek(null)} onFinish={advancePreview} onError={() => setMessage("ဓာတ်ပုံကို ဖွင့်မရပါ။ အခြားဖိုင်တစ်ခု ရွေးပါ။")} /> :
                   <video ref={videoRef} key={currentClip.id} src={preview.url} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => {
                     const length = event.currentTarget.duration;
                     if (Number.isFinite(length)) {
@@ -1050,7 +1099,11 @@ export function LocalEditingStudio() {
                           setMessage("End trim တန်ဖိုးက အလွန်တိုနေလို့ အသုံးပြုနိုင်သော clip အဆုံးသို့ ပြန်ပြင်ထားပါသည်။");
                         }
                       }
-                      if (currentClip.start > 0) event.currentTarget.currentTime = currentClip.start;
+                      if (pendingJump.current?.clipId === currentClip.id) {
+                        event.currentTarget.currentTime = pendingJump.current.time;
+                        setTime(pendingJump.current.time);
+                        pendingJump.current = null;
+                      } else if (currentClip.start > 0) event.currentTarget.currentTime = currentClip.start;
                     }
                     event.currentTarget.playbackRate = speed;
                     if (autoPlayNext.current) {
@@ -1085,7 +1138,7 @@ export function LocalEditingStudio() {
                     else if (currentClip.end !== null && video.currentTime > clipEnd) video.currentTime = clipEnd;
                     setTime(video.currentTime);
                   }} onPause={() => setPreviewPlaying(false)} onEnded={advancePreview} onError={() => { setPreviewPlaying(false); setMessage("Video preview ကို ဖွင့်မရပါ။"); }} />}
-                  {captions.filter((item) => item.text.trim() && timelineTime !== null && timelineTime >= item.start && timelineTime <= item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
+                  {captions.filter((item) => item.text.trim() && timelineTime !== null && timelineTime >= item.start && timelineTime < item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
                     left: `${item.x}%`, top: `${item.y}%`, width: `${item.width}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px`,
                     WebkitTextStroke: item.outline ? `${outlineWidthForFont(item.size, item.outlineWidth, Math.min(36, item.size / 1.5))}px ${item.outlineColor}` : "0 transparent",
                     textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
@@ -1146,6 +1199,8 @@ export function LocalEditingStudio() {
                     } else { updatePhoto(index, { duration: value }); setMessage(""); }
                   }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
                   <label className="editor-photo-zoom"><input type="checkbox" checked={clip.photo.zoom} onChange={(event) => updatePhoto(index, { zoom: event.target.checked })} /> Smooth Zoom (Ken Burns)</label>
+                  <label>Framing<select value={clip.photo.framing} onChange={(event) => updatePhoto(index, { framing: event.target.value as PhotoSettings["framing"] })}><option value="blur">Fit + Blur BG (ဘောင်အပြည့် + နောက်ခံဝါး)</option><option value="fill">Fill / Crop (ဘောင်အပြည့်ဖြတ်ညှိ)</option><option value="fit">Fit Original (မူရင်းအတိုင်း)</option></select></label>
+                  {clip.photo.framing === "fill" && <><label>Horizontal position ({clip.photo.positionX}%)<input type="range" min="0" max="100" value={clip.photo.positionX} onChange={(event) => updatePhoto(index, { positionX: Number(event.target.value) })} /></label><label>Vertical position ({clip.photo.positionY}%)<input type="range" min="0" max="100" value={clip.photo.positionY} onChange={(event) => updatePhoto(index, { positionY: Number(event.target.value) })} /></label></>}
                 </div>}
               </li>)}</ol>
               <p className="editor-hint">Export လုပ်ချိန်တွင် clip အားလုံးကို ဤအစီအစဉ်အတိုင်း ဆက်ပါမယ်။</p>
@@ -1154,11 +1209,13 @@ export function LocalEditingStudio() {
             {tool === "text" && <div className="editor-fields">
               <p>Unicode မြန်မာစာကို ရိုက်ပြီး ပြသမည့်အချိန်၊ အရောင်၊ အရွယ်နှင့် နေရာကို ရွေးပါ။</p>
               <p className="editor-hint">စာတန်းအချိန်သည် export video အတွက်ဖြစ်သည်။ Clip များဆက်ခြင်း၊ trim သို့မဟုတ် speed ပြောင်းခြင်းရှိပါက preview အချိန်နှင့် ကွာနိုင်ပါသည်။</p>
-              <button type="button" className="editor-secondary" onClick={() => { setCaptions((items) => [...items, newCaption()]); setCaptionIndex(captions.length); }}>Add subtitle</button>
-              {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <li key={item.id}><button className="editor-clip-select" type="button" aria-pressed={captionIndex === index} onClick={() => setCaptionIndex(index)}>{index + 1}. {item.text || "Subtitle"}</button><button type="button" aria-label={`Remove subtitle ${index + 1}`} onClick={() => { setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }}><X size={18} /></button></li>)}</ol>}
-              {caption && <><label>စာတန်း<textarea value={caption.text} onChange={(event) => updateCaption({ text: event.target.value })} placeholder="မြန်မာစာတန်းကို ဒီမှာရေးပါ" rows={3} /></label>
+              <div className="editor-actions"><button type="button" className="editor-secondary" onClick={() => { setCaptions((items) => [...items, newCaption()]); setCaptionIndex(captions.length); }}>Add subtitle</button>
+              <button type="button" className="editor-primary" disabled={captionBusy || recording || recordingPending} onClick={() => void autoCaptions()}>{captionBusy ? "Transcribing…" : "✨ Auto-Captions from Audio (အသံမှ စာတန်းထိုးမည်)"}</button></div>
+              <p className="editor-hint">Auto-Captions သည် voiceover ကို Google သို့ ပို့ပါသည်။ ဖိုင် 14 MB ထက် မကျော်ရပါ။ စာသားနှင့် အချိန်များကို စစ်ဆေးပါ။</p>
+              {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <CaptionReviewCard key={item.id} caption={item} index={index} selected={captionIndex === index} active={timelineTime !== null && timelineTime >= item.start && timelineTime < item.end} onSelect={() => setCaptionIndex(index)} onSave={(text, start, end) => { setCaptions((items) => items.map((entry) => entry.id === item.id ? { ...entry, text, start, end } : entry)); setCaptionIndex(index); }} onJump={() => jumpToCaption(item.start)} onRemove={() => { setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }} />)}</ol>}
+              {caption && <>
               <label>Text style preset<select value={caption.preset} onChange={(event) => setCaptionPreset(event.target.value as Caption["preset"])}><option value="custom">Custom</option><option value="white-outline">White + black outline</option><option value="yellow-outline">Yellow + black outline</option><option value="black-box">Black box + white text</option><option value="shake-pop">Shake / Pop</option></select></label>
-              <div className="editor-field-grid"><label>Start (seconds)<input type="number" min="0" step="0.1" value={caption.start} onChange={(event) => updateCaption({ start: Number(event.target.value) })} /></label><label>End (seconds)<input type="number" min="0" step="0.1" value={caption.end} onChange={(event) => updateCaption({ end: Number(event.target.value) })} /></label><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="16" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
+              <div className="editor-field-grid"><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="16" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
               <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.outline} onChange={(event) => updateCaption({ outline: event.target.checked, preset: "custom" })} /> Outline / stroke</label>{caption.outline && <><label>Outline color<input type="color" value={caption.outlineColor} onChange={(event) => updateCaption({ outlineColor: event.target.value, preset: "custom" })} /></label><label>Outline width <strong>{caption.outlineWidth}px</strong><input type="range" min="1" max="10" value={caption.outlineWidth} onChange={(event) => updateCaption({ outlineWidth: Number(event.target.value), preset: "custom" })} /></label></>}</div>
               {caption.outline && <p className="editor-hint">စာလုံးအတွင်းအရောင် ထင်ရှားစေရန် outline ကို စာလုံးအရွယ်နှင့်အညီ အလိုအလျောက် လျှော့ပေးပါမည်။</p>}
               <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.shadow} onChange={(event) => updateCaption({ shadow: event.target.checked, preset: "custom" })} /> Drop shadow</label><label className="editor-checkbox"><input type="checkbox" checked={caption.background} onChange={(event) => updateCaption({ background: event.target.checked, preset: "custom" })} /> Text background box</label>{caption.background && <><label>Box color<input type="color" value={caption.backgroundColor} onChange={(event) => updateCaption({ backgroundColor: event.target.value, preset: "custom" })} /></label><label>Box opacity <strong>{caption.backgroundOpacity}%</strong><input type="range" min="10" max="100" value={caption.backgroundOpacity} onChange={(event) => updateCaption({ backgroundOpacity: Number(event.target.value), preset: "custom" })} /></label></>}</div></>}
@@ -1167,8 +1224,8 @@ export function LocalEditingStudio() {
             {tool === "audio" && <div className="editor-fields">
               <p>ဂီတ သို့မဟုတ် အသံဖိုင်ထည့်ပါ၊ microphone မှ အသံသွင်းပါ၊ video မှ MP3 ခွဲထုတ်ပါ။</p>
               <strong>Main Voiceover / Audio</strong>
-              <label className="editor-upload"><Upload size={15} /> Choose audio (Voiceover)<input type="file" accept="audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) setVoice(file); event.target.value = ""; }} /></label>
-              <div className="editor-actions"><button type="button" className="editor-secondary" disabled={busy || recordingPending} onClick={() => void recordVoice()}><Mic size={16} /> {recording ? "Stop recording" : "Record voiceover"}</button>{voice && <button type="button" className="editor-secondary" onClick={() => setVoice(null)}>Remove voiceover</button>}
+              <label className="editor-upload"><Upload size={15} /> Choose audio (Voiceover)<input type="file" accept="audio/*" disabled={captionBusy} onChange={(event) => { const file = event.target.files?.[0]; if (file) setVoice(file); event.target.value = ""; }} /></label>
+              <div className="editor-actions"><button type="button" className="editor-secondary" disabled={busy || recordingPending || captionBusy} onClick={() => void recordVoice()}><Mic size={16} /> {recording ? "Stop recording" : "Record voiceover"}</button>{voice && <button type="button" className="editor-secondary" disabled={captionBusy} onClick={() => setVoice(null)}>Remove voiceover</button>}
                 <button type="button" className="editor-secondary" disabled={!currentClip || !!currentClip.photo || busy} onClick={() => void render(true)}><Download size={16} /> Extract MP3</button></div>
               {voice && <small>{voice instanceof File ? voice.name : "Voice recording ready"}</small>}
               <label>Voice Volume ({Math.round(voiceVolume * 100)}%)<input type="range" min="0" max="150" value={Math.round(voiceVolume * 100)} onChange={(event) => setVoiceVolume(Number(event.target.value) / 100)} /></label>
