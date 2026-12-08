@@ -135,6 +135,14 @@ async function probe(ffmpeg: FFmpeg, name: string, index: number): Promise<{ dur
 export function LocalEditingStudio() {
   const [tool, setTool] = useState<Tool>("cut");
   const [aiIdea, setAiIdea] = useState("");
+  const [verifiedGeminiKey, setVerifiedGeminiKey] = useState("");
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === GEMINI_KEY || event.key === null) setVerifiedGeminiKey("");
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const [clips, setClips] = useState<Clip[]>([]);
   const [selected, setSelected] = useState(0);
   const [clipHistory, setClipHistory] = useState<{ clips: Clip[]; selected: number }[]>([]);
@@ -1199,7 +1207,7 @@ export function LocalEditingStudio() {
           <section className="editor-panel" aria-live="polite">
             <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">LOCAL</span></div>
             <fieldset className="editor-controls" disabled={busy || splitBusy}>
-            {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} />}
+            {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} verifiedKey={verifiedGeminiKey} setVerifiedKey={setVerifiedGeminiKey} />}
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
               {currentClip?.photo && <p className="editor-hint">ဓာတ်ပုံကြာချိန်ကို Merge Clips တွင် ပြင်ပါ။</p>}
@@ -1242,6 +1250,7 @@ export function LocalEditingStudio() {
               <p className="editor-hint">Project နှင့် video ဖိုင်အားလုံးကို ဤ browser တွင် auto-save လုပ်ပါမည်။</p>
             </div>}
             {tool === "text" && <div className="editor-fields">
+              {verifiedGeminiKey && <span className="editor-badge editor-ai-connected" role="status">Gemini ချိတ်ဆက်ပြီးပါပြီ (Ready)</span>}
               <p>Unicode မြန်မာစာကို ရိုက်ပြီး ပြသမည့်အချိန်၊ အရောင်၊ အရွယ်နှင့် နေရာကို ရွေးပါ။</p>
               <p className="editor-hint">စာတန်းအချိန်သည် export video အတွက်ဖြစ်သည်။ Clip များဆက်ခြင်း၊ trim သို့မဟုတ် speed ပြောင်းခြင်းရှိပါက preview အချိန်နှင့် ကွာနိုင်ပါသည်။</p>
               <div className="editor-actions"><button type="button" className="editor-secondary" onClick={() => { setCaptions((items) => [...items, newCaption()]); setCaptionIndex(captions.length); }}>Add subtitle</button>

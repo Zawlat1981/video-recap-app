@@ -27,7 +27,7 @@ export async function transcribeAudio(key: string, audio: Blob): Promise<TimedCa
   try {
     const response = await geminiRequest(key, {
         contents: [{ parts: [{ text: "Transcribe the spoken audio in its original language. Return concise subtitles with accurate start and end times in seconds, typically 3–6 seconds each and at most two short lines. Do not invent words or translate." }, { inlineData: { mimeType, data: url.slice(url.indexOf(",") + 1) } }] }],
-        generationConfig: { responseMimeType: "application/json", responseSchema: { type: "ARRAY", items: { type: "OBJECT", properties: { start: { type: "NUMBER" }, end: { type: "NUMBER" }, text: { type: "STRING" } }, required: ["start", "end", "text"] } }, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { responseMimeType: "application/json", responseSchema: { type: "ARRAY", items: { type: "OBJECT", properties: { start: { type: "NUMBER" }, end: { type: "NUMBER" }, text: { type: "STRING" } }, required: ["start", "end", "text"] } }, maxOutputTokens: 8192 },
     }, controller.signal);
     if (!response.ok) throw new Error(`Gemini transcription failed (HTTP ${response.status}). Check your key, quota, audio format or connection.`);
     const data = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[] };

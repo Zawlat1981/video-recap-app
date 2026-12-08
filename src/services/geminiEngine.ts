@@ -1,6 +1,6 @@
 import { runDirector } from "./aiDirector";
 import type { ChatTurn, DirectorInput } from "./aiDirector";
-import { geminiRequest } from "./geminiRequest";
+import { GeminiDiscoveryError, geminiRequest } from "./geminiRequest";
 
 export const GEMINI_KEY = "clipnest-gemini-api-key";
 
@@ -19,7 +19,7 @@ export async function geminiComplete(key: string, messages: ChatTurn[], maxToken
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45000);
   try {
-    const response = await geminiRequest(key, { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } } }, controller.signal);
+    const response = await geminiRequest(key, { ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents, generationConfig: { maxOutputTokens: maxTokens } }, controller.signal);
     if (!response.ok) {
       throw new GeminiError(`Gemini request failed (HTTP ${response.status}). Check your key or try again.`, response.status === 429 || response.status === 408 || response.status >= 500);
     }
@@ -29,6 +29,7 @@ export async function geminiComplete(key: string, messages: ChatTurn[], maxToken
     return text;
   } catch (error) {
     if (error instanceof GeminiError) throw error;
+    if (error instanceof GeminiDiscoveryError) throw new GeminiError(error.message, false);
     if (error instanceof SyntaxError) throw new GeminiError("Gemini returned an invalid response.", false);
     throw new GeminiError("Gemini connection failed or timed out.", true);
   } finally {
@@ -41,5 +42,5 @@ export function generateGemini(key: string, input: DirectorInput, onReply: (text
 }
 
 export async function testGeminiKey(key: string) {
-  await geminiComplete(key, [{ role: "user", content: "Reply OK." }], 128);
+  await geminiComplete(key, [{ role: "user", content: "Reply OK." }], 2048);
 }

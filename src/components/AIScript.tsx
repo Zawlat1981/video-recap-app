@@ -28,7 +28,9 @@ const FIELDS = [
 
 const timestamp = () => Date.now();
 
-export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: string) => void }) {
+export function AIScript({ idea, setIdea, verifiedKey, setVerifiedKey }: {
+  idea: string; setIdea: (value: string) => void; verifiedKey: string; setVerifiedKey: (value: string) => void;
+}) {
   const [memory, setMemory] = useState<Memory>(() => loadMemory(typeof localStorage === "undefined" ? undefined : localStorage));
   const memoryRef = useRef(memory);
   const [examples, setExamples] = useState<TrainingExample[]>(() => loadExamples(typeof localStorage === "undefined" ? undefined : localStorage, DATASET_KEY));
@@ -60,6 +62,17 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
   const [awake, setAwake] = useState(false);
 
   useEffect(() => () => { engine.current?.dispose(); engine.current = null; }, []);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === GEMINI_KEY || event.key === null) {
+        setSavedKey(event.key === null ? "" : event.newValue || "");
+        setKey(event.key === null ? "" : event.newValue || "");
+        setKeyStatus("");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const needsAwake = status === "loading" || status === "generating" || status === "learning";
   useEffect(() => {
     if (!needsAwake) return;
@@ -244,6 +257,7 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
 
   async function saveAndTestKey() {
     const value = key.trim();
+    setVerifiedKey("");
     try {
       if (value) localStorage.setItem(GEMINI_KEY, value);
       else localStorage.removeItem(GEMINI_KEY);
@@ -256,8 +270,14 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     try {
       setTestingKey(true);
       setKeyStatus("");
-      await testGeminiKey(value || process.env.VITE_GEMINI_API_KEY || "");
-      setKeyStatus("Connected! (အသုံးပြုရန် အဆင်သင့်ဖြစ်ပါပြီ)");
+      const activeKey = value || process.env.VITE_GEMINI_API_KEY || "";
+      await testGeminiKey(activeKey);
+      if ((localStorage.getItem(GEMINI_KEY) || process.env.VITE_GEMINI_API_KEY || "") !== activeKey) {
+        setKeyStatus("Key ပြောင်းလဲသွားပါသည်။ ပြန်လည်စစ်ဆေးပါ။");
+        return;
+      }
+      setVerifiedKey(activeKey);
+      setKeyStatus("✅ Key စစ်ဆေးမှု အောင်မြင်ပါပြီ။ အသုံးပြုရန် အဆင်သင့်ဖြစ်ပါပြီ။");
     } catch (error) {
       setKeyStatus(`${value ? "Key သိမ်းပြီးပါပြီ။ " : ""}Key စစ်ဆေးရန် မအောင်မြင်ပါ: ${error instanceof Error ? error.message : String(error)}`);
     } finally { setTestingKey(false); }
@@ -267,6 +287,7 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
     try {
       setKey((await navigator.clipboard.readText()).trim());
       setKeyStatus("");
+      setVerifiedKey("");
     } catch (error) {
       setKeyStatus(`Paste မအောင်မြင်ပါ။ Key ကို ကိုယ်တိုင်ထည့်ပါ။ ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -348,9 +369,9 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
           <li>ဤ App သို့ ပြန်လာပြီး အောက်ပါ &quot;Paste Key&quot; ခလုတ်ကို နှိပ်၍ Save လုပ်ပါ။</li>
         </ol>
       </details>
-      <label>Gemini API Key<input type="password" autoComplete="off" value={key} onChange={(event) => { setKey(event.target.value); setKeyStatus(""); }} placeholder="AIza..." /></label>
-      <div className="editor-ai-actions"><button className="editor-secondary" type="button" onClick={() => void pasteKey()}>Paste Key</button><button className="editor-primary" type="button" disabled={testingKey} onClick={() => void saveAndTestKey()}>{testingKey ? "Testing..." : "Save & Test Key"}</button></div>
-      {keyStatus && <p className={keyStatus.startsWith("Connected!") ? "editor-ai-connected" : "editor-message"} role="status">{keyStatus}</p>}
+      <label>Gemini API Key<input type="password" autoComplete="off" disabled={testingKey} value={key} onChange={(event) => { setKey(event.target.value); setKeyStatus(""); setVerifiedKey(""); }} placeholder="AIza... / AQ...." /></label>
+      <div className="editor-ai-actions"><button className="editor-secondary" type="button" disabled={testingKey} onClick={() => void pasteKey()}>Paste Key</button><button className="editor-primary" type="button" disabled={testingKey} onClick={() => void saveAndTestKey()}>{testingKey ? "Testing..." : "Save & Test Key"}</button></div>
+      {keyStatus && <p className={keyStatus.startsWith("✅") ? "editor-ai-connected" : "editor-message"} role="status">{keyStatus}</p>}
       <p className="editor-hint">Key ကို ဤစက်တွင် သိမ်းထားပါသည်။ Gemini သုံးလျှင် သင့်စာ၊ chat နှင့် memory ကို Google သို့ ပို့ပါမည်။ မျှဝေထားသော စက်တွင် key မသိမ်းပါနှင့်။</p>
       <p className="editor-hint">Memory ကို ဒီစက်တွင် သိမ်းပြီး generate တိုင်း ရွေးချယ်ထားသော AI ထံ ထည့်ပေးပါသည်။ ပြင်ဆင်နိုင်ပါသည်။</p>
       {FIELDS.map(([group, key, label]) => <label key={key}>{label}
@@ -369,7 +390,7 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       </div>
       <button className="editor-secondary" type="button" disabled={busy} onClick={resetMemory}><RotateCcw size={16} /> Reset Full Memory</button>
     </div>}
-    <div><span className="editor-badge" role="status">{status === "not-loaded" ? "Offline not loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
+    <div>{verifiedKey && <span className="editor-badge editor-ai-connected" role="status">Gemini ချိတ်ဆက်ပြီးပါပြီ (Ready)</span>} <span className="editor-badge" role="status">{status === "not-loaded" ? "Offline not loaded" : status === "loading" ? "Downloading / Loading..." : status === "generating" ? "Generating..." : status === "learning" ? "Updating memory..." : "Offline Ready"}</span></div>
     {fallbackNotice && <p className="editor-message" role="status">{fallbackNotice}</p>}
     <p>ပထမအကြိမ်တွင် AI model ({Math.round(info.bytes / 1e6)} MB ခန့်၊ {info.description}) download လုပ်ရပါမည်။ ဖုန်း storage လုံလောက်ရန် လိုအပ်ပါသည်။</p>
     <div className="editor-ai-actions">
