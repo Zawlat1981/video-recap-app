@@ -1,8 +1,8 @@
 import { runDirector } from "./aiDirector";
 import type { ChatTurn, DirectorInput } from "./aiDirector";
+import { geminiRequest } from "./geminiRequest";
 
 export const GEMINI_KEY = "clipnest-gemini-api-key";
-const MODEL = "gemini-2.5-flash";
 
 export class GeminiError extends Error {
   constructor(message: string, readonly canFallback: boolean) {
@@ -19,12 +19,7 @@ export async function geminiComplete(key: string, messages: ChatTurn[], maxToken
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45000);
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } } }),
-      signal: controller.signal,
-    });
+    const response = await geminiRequest(key, { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } } }, controller.signal);
     if (!response.ok) {
       throw new GeminiError(`Gemini request failed (HTTP ${response.status}). Check your key or try again.`, response.status === 429 || response.status === 408 || response.status >= 500);
     }

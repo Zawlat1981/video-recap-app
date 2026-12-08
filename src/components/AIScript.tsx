@@ -248,13 +248,18 @@ export function AIScript({ idea, setIdea }: { idea: string; setIdea: (value: str
       if (value) localStorage.setItem(GEMINI_KEY, value);
       else localStorage.removeItem(GEMINI_KEY);
       setSavedKey(value);
-      if (!value && !process.env.VITE_GEMINI_API_KEY) { setKeyStatus("Key ကို ထည့်ပါ။"); return; }
+    } catch (error) {
+      setKeyStatus(`Key သိမ်းရန် မအောင်မြင်ပါ: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    if (!value && !process.env.VITE_GEMINI_API_KEY) { setKeyStatus("Key ကို ထည့်ပါ။"); return; }
+    try {
       setTestingKey(true);
       setKeyStatus("");
       await testGeminiKey(value || process.env.VITE_GEMINI_API_KEY || "");
       setKeyStatus("Connected! (အသုံးပြုရန် အဆင်သင့်ဖြစ်ပါပြီ)");
     } catch (error) {
-      setKeyStatus(`Key သိမ်းရန် / စစ်ဆေးရန် မအောင်မြင်ပါ: ${error instanceof Error ? error.message : String(error)}`);
+      setKeyStatus(`${value ? "Key သိမ်းပြီးပါပြီ။ " : ""}Key စစ်ဆေးရန် မအောင်မြင်ပါ: ${error instanceof Error ? error.message : String(error)}`);
     } finally { setTestingKey(false); }
   }
 
