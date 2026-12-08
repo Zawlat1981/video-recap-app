@@ -19,6 +19,10 @@ import { extraAudioFilters } from "./audioMix";
 import { previewTimelineTime } from "./previewTimeline";
 import { usePreviewAudio } from "./usePreviewAudio";
 import { CaptionReviewCard } from "./CaptionReviewCard";
+import { activeCaptionIndex, captionVisibility } from "./captionTiming";
+import { WatermarkControls } from "./WatermarkControls";
+import { parseWatermark, WATERMARK_DEFAULTS, WATERMARK_KEY, watermarkCanvas, watermarkPosition } from "./watermark";
+import type { Watermark } from "./watermark";
 import { transcribeAudio } from "../services/autoCaptions";
 import { GEMINI_KEY } from "../services/geminiEngine";
 import { splitCaptionText } from "./splitCaption";
@@ -154,6 +158,8 @@ export function LocalEditingStudio() {
   const [captionIndex, setCaptionIndex] = useState(0);
   const [font, setFont] = useState<File | null>(null);
   const [fontFamily, setFontFamily] = useState("Noto Sans Myanmar");
+  const [logo, setLogo] = useState<Watermark | null>(null);
+  const [logoLoading, setLogoLoading] = useState(true);
   const [music, setMusic] = useState<File | null>(null);
   const [voice, setVoice] = useState<Blob | null>(null);
   const [musicVolume, setMusicVolume] = useState(0.17);
@@ -173,6 +179,7 @@ export function LocalEditingStudio() {
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<{ id: string; url: string } | null>(null);
   const [time, setTime] = useState(0);
+  const [previewHeight, setPreviewHeight] = useState(0);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [captionBusy, setCaptionBusy] = useState(false);
   const [splitBusy, setSplitBusy] = useState(false);
@@ -196,6 +203,7 @@ export function LocalEditingStudio() {
   const importedFace = useRef<FontFace | null>(null);
   const fontRequest = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const previewFrame = useRef<HTMLDivElement | null>(null);
   const pendingJump = useRef<{ clipId: string; time: number } | null>(null);
   const previewingTrimStart = useRef(false);
   const autoPlayNext = useRef(false);
@@ -213,7 +221,64 @@ export function LocalEditingStudio() {
     rangeFrom >= (currentClip.rangeStart ?? 0) && rangeTo <= Math.min(currentClip.rangeEnd ?? duration, duration) &&
     rangeFrom < rangeTo;
   const timelineTime = previewTimelineTime(clips, selected, time, speed, previewDurations);
+  const activeCaption = activeCaptionIndex(captions, timelineTime);
   usePreviewAudio(music, voice, musicVolume, voiceVolume, previewPlaying && !busy, timelineTime, setMessage);
+
+  useEffect(() => {
+    const element = previewFrame.current;
+    if (!element) return;
+    const measure = () => setPreviewHeight(element.getBoundingClientRect().height);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [draftState]);
+
+  useEffect(() => {
+    if (!previewPlaying || currentClip?.photo) return;
+    let frame = 0;
+    const tick = () => {
+      const video = videoRef.current;
+      if (video && !video.paused) setTime(video.currentTime);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [previewPlaying, currentClip?.id, currentClip?.photo]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      const saved = localStorage.getItem(WATERMARK_KEY);
+      if (saved && active) setLogo(parseWatermark(saved));
+    }).catch((error) => {
+      if (active) setMessage(`သိမ်းထားသော logo ကို ဖတ်မရပါ။ ${error instanceof Error ? error.message : String(error)}`);
+    }).finally(() => { if (active) setLogoLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  function saveLogo(next: Watermark | null) {
+    try {
+      if (next) localStorage.setItem(WATERMARK_KEY, JSON.stringify(next));
+      else localStorage.removeItem(WATERMARK_KEY);
+      setLogo(next);
+      setMessage("");
+    } catch (error) {
+      setMessage(`Logo သိမ်းမရပါ။ Storage space စစ်ပါ။ ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function selectLogo(file: File) {
+    setLogoLoading(true);
+    try {
+      const dataUrl = await photoDataUrl(file);
+      if (!/^data:image\/(?:png|jpe?g);base64,/i.test(dataUrl)) throw new Error("Choose a PNG or JPG image.");
+      saveLogo({ ...(logo ?? WATERMARK_DEFAULTS), dataUrl });
+    } catch (error) {
+      setMessage(`Logo ဖွင့်မရပါ။ ${error instanceof Error ? error.message : String(error)}`);
+    } finally { setLogoLoading(false); }
+  }
 
   useEffect(() => {
     const pending: { video: HTMLVideoElement; url: string }[] = [];
@@ -518,12 +583,12 @@ export function LocalEditingStudio() {
     setClips((items) => items.map((item, i) => i === index ? { ...item, photo, end: photo.duration, rangeEnd: photo.duration } : item));
   }
 
-  function jumpToCaption(target: number) {
+  function jumpToCaption(target: number, successMessage = "") {
     let remaining = target * speed;
     for (let i = 0; i < clips.length; i++) {
       const clip = clips[i];
       const clipEnd = clip.end ?? previewDurations.get(clip.id);
-      if (clipEnd === undefined || !Number.isFinite(clipEnd)) { setMessage("Video ကြာချိန်ကို ဖတ်ရန် စောင့်ပြီး ထပ်ကြိုးစားပါ။"); return; }
+      if (clipEnd === undefined || !Number.isFinite(clipEnd)) { setMessage(`${successMessage} Video ကြာချိန်ကို ဖတ်ရန် စောင့်ပြီး ထပ်ကြိုးစားပါ။`.trim()); return; }
       const length = clipEnd - clip.start;
       if (remaining < length || (i === clips.length - 1 && remaining <= length)) {
         const position = clip.start + remaining;
@@ -536,12 +601,12 @@ export function LocalEditingStudio() {
         if (clip.photo) setPhotoSeek({ clipId: clip.id, time: position, id: Date.now() });
         else if (i === selected && videoRef.current) videoRef.current.currentTime = position;
         else pendingJump.current = { clipId: clip.id, time: position };
-        setMessage("");
+        setMessage(successMessage);
         return;
       }
       remaining -= length;
     }
-    setMessage("Subtitle start is outside the video timeline.");
+    setMessage(`${successMessage} Subtitle start is outside the video timeline.`.trim());
   }
 
   async function autoCaptions() {
@@ -554,8 +619,11 @@ export function LocalEditingStudio() {
     setCaptionBusy(true);
     try {
       const generated = await transcribeAudio(key, voice);
-      setCaptions((existing) => [...existing, ...generated.map((item) => ({ ...newCaption(), ...item, y: 85 }))]);
-      setMessage(`${generated.length} subtitles added. Review timestamps and text before export.`);
+      setCaptions((existing) => [...existing, ...generated.map((item) => ({ ...newCaption(), ...item, y: 85, width: 85, size: 22 }))]);
+      const first = generated.reduce((earliest, item) => item.start < earliest.start ? item : earliest);
+      const target = first.start <= 0.5 && 0.5 < first.end ? 0.5 : first.start;
+      const overlap = activeCaptionIndex(captions, target) >= 0 ? " Existing overlapping subtitles take priority." : "";
+      jumpToCaption(target, `${generated.length} subtitles added. Review timestamps and text before export.${overlap}`);
     } catch (error) { setMessage(`Auto-captions မရပါ။ ${error instanceof Error ? error.message : String(error)}`); }
     finally { setCaptionBusy(false); }
   }
@@ -821,6 +889,7 @@ export function LocalEditingStudio() {
 
   async function render(extractAudio = false) {
     if (!clips.length || busy) return;
+    if (!extractAudio && logoLoading) { setMessage("Logo ပြင်ဆင်ပြီးသည်အထိ စောင့်ပါ။"); return; }
     if (extractAudio && currentClip?.photo) {
       setMessage("ဓာတ်ပုံတွင် audio မပါပါ။");
       return;
@@ -926,9 +995,11 @@ export function LocalEditingStudio() {
         filters.push(`[joineda]atempo=${speed}[baseaudio]`);
         audioFilters.push(`[joineda]atempo=${speed}[baseaudio]`);
         let videoOutput = "[adjusted]";
+        const visibility = captionVisibility(captions);
         for (const [index, item] of captions.entries()) {
           if (!item.text.trim()) continue;
           if (item.end <= item.start) throw new Error("စာတန်း အဆုံးချိန်ကို စတင်ချိန်ထက် ပိုထားပါ။");
+          if (!visibility[index].length) continue;
           const fontSize = Math.max(12, Math.round(item.size * height / 720));
           await document.fonts.load(`${fontSize}px "${fontFamily}"`, item.text);
           checkCancelled();
@@ -984,8 +1055,22 @@ export function LocalEditingStudio() {
           const x = item.preset === "shake-pop"
             ? `(W-w)*${item.x / 100}+sin(t*60)*8`
             : `(W-w)*${item.x / 100}`;
-          filters.push(`${videoOutput}${positionedLayer}overlay=x='${x}':y='(H-h)*${item.y / 100}':shortest=1:enable='between(t,${item.start},${item.end})'${output}`);
+          const enabled = visibility[index].map(({ start, end }) => `gte(t,${start})*lt(t,${end})`).join("+");
+          filters.push(`${videoOutput}${positionedLayer}overlay=x='${x}':y='(H-h)*${item.y / 100}':shortest=1:enable='${enabled}'${output}`);
           videoOutput = output;
+        }
+        let watermark: { canvas: HTMLCanvasElement; x: number; y: number } | null = null;
+        if (logo) {
+          const canvas = await watermarkCanvas(logo, width);
+          checkCancelled();
+          const { x, y } = watermarkPosition(width, height, canvas.width, canvas.height, logo);
+          watermark = { canvas, x, y };
+          const image = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Cannot prepare the logo image.")), "image/png"));
+          checkCancelled();
+          await ffmpeg.writeFile("watermark.png", await fetchFile(image));
+          args.push("-loop", "1", "-i", "watermark.png");
+          filters.push(`${videoOutput}[${nextInput++}:v]overlay=x=${x}:y=${y}:shortest=1[watermarked]`);
+          videoOutput = "[watermarked]";
         }
         const extra = [musicIndex, voiceIndex].filter((i) => i >= 0);
         let audioOutput = "[baseaudio]";
@@ -999,7 +1084,7 @@ export function LocalEditingStudio() {
         let exportComplete = false;
         const unadjusted = brightness === 100 && contrast === 100 && saturation === 100 && filter === "none";
         const hasPhotos = selectedClips.some((clip) => !!clip.photo);
-        if (!hasPhotos && unadjusted && speed === 1 && !overlays.length && !music && !voice) {
+        if (!hasPhotos && unadjusted && speed === 1 && !overlays.length && !watermark && !music && !voice) {
           try {
             setExportMode("Checking Fast Stream Copy");
             setMessage("Clip compatibility ကို စစ်နေပါတယ်…");
@@ -1015,7 +1100,7 @@ export function LocalEditingStudio() {
             setExportMode("WebCodecs Hardware Preferred Mode");
             setMessage("WebCodecs ဖြင့် video render လုပ်နေပါတယ်…");
             const video = await renderHardwareVideo({
-              clips: selectedClips, durations: infos.map((info) => info.duration), width, height, fps, speed, overlays,
+              clips: selectedClips, durations: infos.map((info) => info.duration), width, height, fps, speed, overlays, watermark,
               colorFilter: unadjusted ? null : colorPreview,
               signal: controller.signal,
               onProgress: (progress) => setExportProgress(Math.min(79, Math.floor(progress * 80))),
@@ -1125,11 +1210,11 @@ export function LocalEditingStudio() {
             <div className="editor-section-head"><div><span className="editor-kicker">YOUR WORKSPACE</span><h1>Video preview</h1></div>
               <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change clip" : "Choose video or photo"}<input type="file" accept="video/*,image/*,.heic,.heif,.mkv" onChange={(event) => { autoPlayNext.current = false; void replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
             </div>
-            <div className="editor-preview" style={currentClip?.photo ? { aspectRatio: ratio.replace(":", " / ") } : undefined}>
+            <div ref={previewFrame} className="editor-preview" style={{ aspectRatio: ratio.replace(":", " / ") }}>
               {preview && currentClip && preview.id === currentClip.id ? (
                 <>
                   {currentClip.photo ? <PhotoPreview key={`${currentClip.id}:${currentClip.photo.duration}`} url={preview.url} photo={currentClip.photo} width={dimensions(ratio, "720p")[0]} height={dimensions(ratio, "720p")[1]} seekTo={photoSeek?.clipId === currentClip.id ? photoSeek : null} speed={speed} autoPlay={autoPlayNext.current} colorFilter={colorPreview} onPlayback={setPreviewPlaying} onTime={(position) => { autoPlayNext.current = false; setTime(position); }} onSeekApplied={() => setPhotoSeek(null)} onFinish={advancePreview} onError={() => setMessage("ဓာတ်ပုံကို ဖွင့်မရပါ။ အခြားဖိုင်တစ်ခု ရွေးပါ။")} /> :
-                  <video ref={videoRef} key={currentClip.id} src={preview.url} controls playsInline style={{ filter: colorPreview }} onLoadedMetadata={(event) => {
+                  <video ref={videoRef} key={currentClip.id} src={preview.url} controls playsInline style={{ filter: colorPreview, objectFit: "cover" }} onLoadedMetadata={(event) => {
                     const length = event.currentTarget.duration;
                     if (Number.isFinite(length)) {
                       setDuration(length);
@@ -1181,13 +1266,26 @@ export function LocalEditingStudio() {
                     else if (currentClip.end !== null && video.currentTime > clipEnd) video.currentTime = clipEnd;
                     setTime(video.currentTime);
                   }} onPause={() => setPreviewPlaying(false)} onEnded={advancePreview} onError={() => { setPreviewPlaying(false); setMessage("Video preview ကို ဖွင့်မရပါ။"); }} />}
-                  {captions.filter((item) => item.text.trim() && timelineTime !== null && timelineTime >= item.start && timelineTime < item.end).map((item) => <span key={item.id} className={`editor-overlay${item.preset === "shake-pop" ? " editor-overlay--shake-pop" : ""}`} style={{
-                    left: `${item.x}%`, top: `${item.y}%`, width: `${item.width}%`, color: item.color, fontFamily, fontSize: `${Math.min(36, item.size / 1.5)}px`,
-                    WebkitTextStroke: item.outline ? `${outlineWidthForFont(item.size, item.outlineWidth, Math.min(36, item.size / 1.5))}px ${item.outlineColor}` : "0 transparent",
-                    textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
-                    backgroundColor: item.background ? `${item.backgroundColor}${Math.round(item.backgroundOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent",
-                    padding: item.background ? "0.2em 0.35em" : 0,
-                  }}>{item.text}</span>)}
+                  {activeCaption >= 0 && (() => {
+                    const item = captions[activeCaption];
+                    const fontSize = item.size * previewHeight / 720;
+                    return <span key={item.id} className="editor-overlay" style={{
+                      left: `${(100 - item.width) * item.x / 100}%`, top: `${item.y}%`, width: `${item.width}%`, transform: `translateY(-${item.y}%)`,
+                      color: item.color, fontFamily, fontSize: `${fontSize}px`,
+                      WebkitTextStroke: item.outline ? `${outlineWidthForFont(item.size, item.outlineWidth, fontSize)}px ${item.outlineColor}` : "0 transparent",
+                      textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
+                      backgroundColor: item.background ? `${item.backgroundColor}${Math.round(item.backgroundOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent",
+                      padding: item.background ? "0.2em 0.35em" : 0,
+                    }}><span className={item.preset === "shake-pop" ? "editor-overlay--shake-pop" : undefined}>{item.text}</span></span>;
+                  })()}
+                  {logo && <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img className="editor-watermark-preview" src={logo.dataUrl} alt="Channel logo overlay" onError={() => setMessage("သိမ်းထားသော logo ကို ဖွင့်မရပါ။ Logo ကို ပြန်ရွေးပါ။")} style={{
+                      width: `${logo.size}%`, opacity: logo.opacity / 100,
+                      [logo.corner.endsWith("right") ? "right" : "left"]: `${logo.marginX}%`,
+                      [logo.corner.startsWith("bottom") ? "bottom" : "top"]: `${logo.marginY}%`,
+                    }} />
+                  </>}
                 </>
               ) : <div className="editor-empty"><Film size={34} /><strong>သင့် video ကို ရွေးပါ</strong><small>Video ဖိုင်များကို ဒီစက်ပေါ်မှာပဲ တည်းဖြတ်ပါတယ်။</small></div>}
             </div>
@@ -1251,6 +1349,7 @@ export function LocalEditingStudio() {
             </div>}
             {tool === "text" && <div className="editor-fields">
               {verifiedGeminiKey && <span className="editor-badge editor-ai-connected" role="status">Gemini ချိတ်ဆက်ပြီးပါပြီ (Ready)</span>}
+              <WatermarkControls logo={logo} loading={logoLoading} onFile={(file) => void selectLogo(file)} onUpdate={(update) => { if (logo) saveLogo({ ...logo, ...update }); }} onRemove={() => saveLogo(null)} />
               <p>Unicode မြန်မာစာကို ရိုက်ပြီး ပြသမည့်အချိန်၊ အရောင်၊ အရွယ်နှင့် နေရာကို ရွေးပါ။</p>
               <p className="editor-hint">စာတန်းအချိန်သည် export video အတွက်ဖြစ်သည်။ Clip များဆက်ခြင်း၊ trim သို့မဟုတ် speed ပြောင်းခြင်းရှိပါက preview အချိန်နှင့် ကွာနိုင်ပါသည်။</p>
               <div className="editor-actions"><button type="button" className="editor-secondary" onClick={() => { setCaptions((items) => [...items, newCaption()]); setCaptionIndex(captions.length); }}>Add subtitle</button>
@@ -1258,7 +1357,7 @@ export function LocalEditingStudio() {
               <button type="button" className="editor-secondary" onClick={() => void splitLongText()}>⚡ Split Long Text (စာပိုဒ်ရှည်ခွဲထုတ်မည်)</button></div>
               <p className="editor-hint">Select a subtitle and paste text to split it across the full video (or voiceover if there is no video).</p>
               <p className="editor-hint">Auto-Captions သည် voiceover ကို Google သို့ ပို့ပါသည်။ ဖိုင် 14 MB ထက် မကျော်ရပါ။ စာသားနှင့် အချိန်များကို စစ်ဆေးပါ။</p>
-              {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <CaptionReviewCard key={item.id} caption={item} initialText={captionDrafts[item.id] ?? item.text} index={index} selected={captionIndex === index} active={timelineTime !== null && timelineTime >= item.start && timelineTime < item.end} onSelect={() => setCaptionIndex(index)} onTextChange={(text) => setCaptionDrafts((drafts) => ({ ...drafts, [item.id]: text }))} onSave={(text, start, end) => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.map((entry) => entry.id === item.id ? { ...entry, text, start, end } : entry)); setCaptionIndex(index); }} onJump={() => jumpToCaption(item.start)} onRemove={() => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }} />)}</ol>}
+              {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <CaptionReviewCard key={item.id} caption={item} initialText={captionDrafts[item.id] ?? item.text} index={index} selected={captionIndex === index} active={activeCaption === index} onSelect={() => setCaptionIndex(index)} onTextChange={(text) => setCaptionDrafts((drafts) => ({ ...drafts, [item.id]: text }))} onSave={(text, start, end) => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.map((entry) => entry.id === item.id ? { ...entry, text, start, end } : entry)); setCaptionIndex(index); }} onJump={() => jumpToCaption(item.start)} onRemove={() => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }} />)}</ol>}
               {caption && <>
               <label>Text style preset<select value={caption.preset} onChange={(event) => setCaptionPreset(event.target.value as Caption["preset"])}><option value="custom">Custom</option><option value="white-outline">White + black outline</option><option value="yellow-outline">Yellow + black outline</option><option value="black-box">Black box + white text</option><option value="shake-pop">Shake / Pop</option></select></label>
               <div className="editor-field-grid"><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="16" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
@@ -1282,13 +1381,14 @@ export function LocalEditingStudio() {
             </div>}
             {tool === "export" && <div className="editor-fields">
               <p>အရောင်နှင့် output အရွယ်အစားရွေးပြီး ဒီစက်ပေါ်မှာပဲ MP4 ထုတ်ပါ။</p>
+              <WatermarkControls logo={logo} loading={logoLoading} onFile={(file) => void selectLogo(file)} onUpdate={(update) => { if (logo) saveLogo({ ...logo, ...update }); }} onRemove={() => saveLogo(null)} />
               <div className="editor-field-grid"><label>Brightness <strong>{brightness}%</strong><input type="range" min="50" max="150" value={brightness} onChange={(event) => setBrightness(Number(event.target.value))} /></label><label>Contrast <strong>{contrast}%</strong><input type="range" min="50" max="150" value={contrast} onChange={(event) => setContrast(Number(event.target.value))} /></label><label>Saturation <strong>{saturation}%</strong><input type="range" min="0" max="200" value={saturation} onChange={(event) => setSaturation(Number(event.target.value))} /></label>
                 <label>Filter<select value={filter} onChange={(event) => setFilter(event.target.value as Filter)}><option value="none">Original</option><option value="warm">Warm</option><option value="cool">Cool</option><option value="mono">Mono</option><option value="vivid">Vivid</option></select></label>
                 <label>Aspect ratio<select value={ratio} onChange={(event) => setRatio(event.target.value as Ratio)}><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option></select></label>
                 <label>Resolution<select value={resolution} onChange={(event) => setResolution(event.target.value as Resolution)}><option>720p</option><option>1080p</option><option>4K</option></select></label>
                 <label>FPS<select value={fps} onChange={(event) => setFps(Number(event.target.value) as 30 | 60)}><option value={30}>30 fps</option><option value={60}>60 fps</option></select></label></div>
               <p className="editor-hint">4K နှင့် ဖိုင်ကြီးများသည် ဖုန်းပေါ်တွင် အချိန်ကြာပြီး memory မလုံလောက်နိုင်ပါ။ ပထမဆုံး 720p ဖြင့် စမ်းပါ။ ဖုန်းပေါ်တွင် browser သို့မဟုတ် OS က background export ကို ရပ်ဆိုင်းနိုင်သဖြင့် app ကို ဖွင့်ထားပါ။</p>
-              <button type="button" className="editor-primary" disabled={!currentClip || busy || recording} onClick={() => void render()}><Download size={16} /> {busy ? "Exporting…" : "Export offline MP4"}</button>
+              <button type="button" className="editor-primary" disabled={!currentClip || busy || recording || logoLoading} onClick={() => void render()}><Download size={16} /> {busy ? "Exporting…" : "Export offline MP4"}</button>
             </div>}
             </fieldset>
             {tool === "export" && (exportProgress !== null || (savedExport && exportStored)) && <div className="editor-export-progress">

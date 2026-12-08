@@ -11,6 +11,7 @@ type HardwareOptions = {
   fps: number;
   speed: number;
   overlays: Overlay[];
+  watermark: { canvas: HTMLCanvasElement; x: number; y: number } | null;
   colorFilter: string | null;
   signal: AbortSignal;
   onProgress: (progress: number) => void;
@@ -21,7 +22,7 @@ function throwIfCancelled(signal: AbortSignal) {
 }
 
 export async function renderHardwareVideo(options: HardwareOptions): Promise<Uint8Array> {
-  const { clips, durations, width, height, fps, speed, overlays, colorFilter, signal, onProgress } = options;
+  const { clips, durations, width, height, fps, speed, overlays, watermark, colorFilter, signal, onProgress } = options;
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("WebCodecs is unavailable.");
   const config: VideoEncoderConfig = {
     codec: "avc1.420033",
@@ -92,14 +93,16 @@ export async function renderHardwareVideo(options: HardwareOptions): Promise<Uin
             if (colorFilter) ctx.filter = "none";
           } finally { sample.close(); }
           const time = frame / fps;
-          for (const { caption, canvas: overlay } of overlays) {
-            if (time < caption.start || time > caption.end) continue;
+          const currentOverlay = overlays.find(({ caption }) => caption.start <= time && time < caption.end);
+          if (currentOverlay) {
+            const { caption, canvas: overlay } = currentOverlay;
             const pop = caption.preset === "shake-pop" ? 1 + 0.12 * Math.exp(-8 * Math.max(0, time - caption.start)) : 1;
             const w = overlay.width * pop;
             const h = overlay.height * pop;
             const x = (width - w) * caption.x / 100 + (caption.preset === "shake-pop" ? Math.sin(time * 60) * 8 : 0);
             ctx.drawImage(overlay, x, (height - h) * caption.y / 100, w, h);
           }
+          if (watermark) ctx.drawImage(watermark.canvas, watermark.x, watermark.y);
           const videoFrame = new VideoFrame(canvas, { timestamp: Math.round(frame * 1_000_000 / fps), duration: Math.round(1_000_000 / fps) });
           try { encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 }); }
           finally { videoFrame.close(); }
