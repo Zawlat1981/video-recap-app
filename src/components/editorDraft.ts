@@ -217,7 +217,7 @@ export async function loadDraft(): Promise<EditorProject | File | null> {
       font: stored.font ? restoreFile("font", stored.font) : null,
       music: stored.music ? restoreFile("music", stored.music) : null,
       voice: stored.voice ? requireBlob("voice") : null,
-      musicVolume: stored.musicVolume ?? (stored.music ? 1 : 0.12),
+      musicVolume: stored.musicVolume ?? (stored.music ? 1 : 0.17),
       voiceVolume: stored.voiceVolume ?? 1,
     };
   } finally { db.close(); }

@@ -13,7 +13,7 @@ import { exportProgress as calculateExportProgress } from "./exportProgress";
 import { renderHardwareVideo } from "./hardwareExport";
 import { tryStreamCopy } from "./safeStreamCopy";
 import { PhotoPreview } from "./PhotoPreview";
-import { photoAsPng, photoDataUrl, photoVideoFilter, preparePhoto } from "./photoClip";
+import { photoAsPng, photoDataUrl, photoVideoFilter, preparePhoto, readDataUrl } from "./photoClip";
 import { nativeExportBridge, saveNativeVideo, shareNativeVideo } from "./nativeExport";
 import { extraAudioFilters } from "./audioMix";
 import { previewTimelineTime } from "./previewTimeline";
@@ -21,6 +21,7 @@ import { usePreviewAudio } from "./usePreviewAudio";
 import { CaptionReviewCard } from "./CaptionReviewCard";
 import { transcribeAudio } from "../services/autoCaptions";
 import { GEMINI_KEY } from "../services/geminiEngine";
+import { splitCaptionText } from "./splitCaption";
 import type { PhotoSettings } from "./editorDraft";
 
 type Tool = "cut" | "merge" | "text" | "audio" | "export" | "ai";
@@ -147,7 +148,7 @@ export function LocalEditingStudio() {
   const [fontFamily, setFontFamily] = useState("Noto Sans Myanmar");
   const [music, setMusic] = useState<File | null>(null);
   const [voice, setVoice] = useState<Blob | null>(null);
-  const [musicVolume, setMusicVolume] = useState(0.12);
+  const [musicVolume, setMusicVolume] = useState(0.17);
   const [voiceVolume, setVoiceVolume] = useState(1);
   const [savingVideo, setSavingVideo] = useState(false);
   const [nativeSaved, setNativeSaved] = useState(false);
@@ -166,6 +167,8 @@ export function LocalEditingStudio() {
   const [time, setTime] = useState(0);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [captionBusy, setCaptionBusy] = useState(false);
+  const [splitBusy, setSplitBusy] = useState(false);
+  const [captionDrafts, setCaptionDrafts] = useState<Record<string, string>>({});
   const [photoSeek, setPhotoSeek] = useState<{ clipId: string; time: number; id: number } | null>(null);
   const [previewDurations, setPreviewDurations] = useState<Map<string, number>>(() => new Map());
   const [draftState, setDraftState] = useState<"loading" | "ready" | "error" | "clearing">("loading");
@@ -549,6 +552,37 @@ export function LocalEditingStudio() {
     finally { setCaptionBusy(false); }
   }
 
+  async function splitLongText() {
+    if (!caption) { setMessage("Add a subtitle and enter text first."); return; }
+    setSplitBusy(true);
+    try {
+      let total = 0;
+      if (clips.length) {
+        for (const clip of clips) {
+          const end = clip.end ?? previewDurations.get(clip.id);
+          if (end === undefined || !Number.isFinite(end) || end <= clip.start) throw new Error("Wait for video duration to load.");
+          total += end - clip.start;
+        }
+        total /= speed;
+      } else if (voice) {
+        const url = await readDataUrl(voice);
+        total = await new Promise<number>((resolve, reject) => {
+          const audio = new Audio();
+          const timer = window.setTimeout(() => { audio.removeAttribute("src"); audio.load(); reject(new Error("Audio duration timed out.")); }, 15000);
+          audio.onloadedmetadata = () => { window.clearTimeout(timer); const length = audio.duration; audio.removeAttribute("src"); audio.load(); resolve(length); };
+          audio.onerror = () => { window.clearTimeout(timer); reject(new Error("Cannot read audio duration.")); };
+          audio.src = url;
+        });
+      }
+      const parts = splitCaptionText(captionDrafts[caption.id] ?? caption.text, total);
+      const replacements = parts.map((part) => ({ ...caption, ...part, id: crypto.randomUUID() }));
+      setCaptions((items) => items.flatMap((item) => item.id === caption.id ? replacements : [item]));
+      setCaptionDrafts((existing) => { const next = { ...existing }; delete next[caption.id]; return next; });
+      setMessage(`${parts.length} subtitles created across ${total.toFixed(1)} seconds. Review timing before export.`);
+    } catch (error) { setMessage(`Split မလုပ်နိုင်ပါ။ ${error instanceof Error ? error.message : String(error)}`); }
+    finally { setSplitBusy(false); }
+  }
+
   function advancePreview() {
     if (autoPlayNext.current || selected >= clips.length - 1) return;
     autoPlayNext.current = true;
@@ -736,8 +770,9 @@ export function LocalEditingStudio() {
       if (importedFace.current) document.fonts.delete(importedFace.current);
       importedFace.current = null;
       setClips([]); setSelected(0); setClipHistory([]); setDuration(0); setSpeed(1);
+      setCaptionDrafts({});
       setCaptions([]); setCaptionIndex(0); setFont(null); setFontFamily("Noto Sans Myanmar");
-      setMusic(null); setVoice(null); setMusicVolume(0.12); setVoiceVolume(1); setRatio("16:9"); setResolution("720p"); setFps(30);
+      setMusic(null); setVoice(null); setMusicVolume(0.17); setVoiceVolume(1); setRatio("16:9"); setResolution("720p"); setFps(30);
       setBrightness(100); setContrast(100); setSaturation(100); setFilter("none"); setTool("cut");
       setPreview(null); setTime(0); setMessage("");
       skipSave.current = true;
@@ -1053,7 +1088,7 @@ export function LocalEditingStudio() {
     <main className="editor-app">
       <header className="editor-header">
         <div className="editor-brand"><span><Clapperboard size={22} /></span><div><strong>ClipNest</strong><small>LOCAL VIDEO STUDIO</small></div></div>
-        <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending || captionBusy} onClick={() => void newProject()}>Clear Draft / New Project</button>
+        <button type="button" className="editor-secondary" disabled={busy || recording || recordingPending || captionBusy || splitBusy} onClick={() => void newProject()}>Clear Draft / New Project</button>
       </header>
       {saveStatus && <p className="editor-draft-status" role="status">{saveStatus}</p>}
       {exportWarning && <p className="editor-message" role="status">{exportWarning}</p>}
@@ -1067,7 +1102,7 @@ export function LocalEditingStudio() {
       </div>}
       <div className="editor-layout">
         <nav className="editor-nav" aria-label="Editing tools">
-          <fieldset className="editor-controls" disabled={busy}>
+          <fieldset className="editor-controls" disabled={busy || splitBusy}>
           <div className="editor-nav-title">EDITING TOOLS</div>
           {tools.map(({ id, name, icon: Icon }) => (
             <button type="button" className={tool === id ? "active" : ""} key={id} onClick={() => setTool(id)} aria-current={tool === id ? "page" : undefined}>
@@ -1078,7 +1113,7 @@ export function LocalEditingStudio() {
         </nav>
         <div className="editor-main">
           <section className="editor-preview-card" aria-label="Video preview">
-            <fieldset className="editor-controls" disabled={busy}>
+            <fieldset className="editor-controls" disabled={busy || splitBusy}>
             <div className="editor-section-head"><div><span className="editor-kicker">YOUR WORKSPACE</span><h1>Video preview</h1></div>
               <label className="editor-upload"><Upload size={15} /> {clips.length ? "Change clip" : "Choose video or photo"}<input type="file" accept="video/*,image/*,.heic,.heif,.mkv" onChange={(event) => { autoPlayNext.current = false; void replaceClip(event.target.files?.[0], currentClip?.id); event.target.value = ""; }} /></label>
             </div>
@@ -1163,7 +1198,7 @@ export function LocalEditingStudio() {
           </section>
           <section className="editor-panel" aria-live="polite">
             <div className="editor-section-head"><div><span className="editor-kicker">EDITING TOOLS</span><h2>{tools.find((item) => item.id === tool)?.name}</h2></div><span className="editor-local">LOCAL</span></div>
-            <fieldset className="editor-controls" disabled={busy}>
+            <fieldset className="editor-controls" disabled={busy || splitBusy}>
             {tool === "ai" && <AIScript idea={aiIdea} setIdea={setAiIdea} />}
             {tool === "cut" && <div className="editor-fields">
               <p>ရွေးထားသော clip ၏ အစ၊ အဆုံးနှင့် အမြန်နှုန်းကို ပြင်ပါ။</p>
@@ -1210,9 +1245,11 @@ export function LocalEditingStudio() {
               <p>Unicode မြန်မာစာကို ရိုက်ပြီး ပြသမည့်အချိန်၊ အရောင်၊ အရွယ်နှင့် နေရာကို ရွေးပါ။</p>
               <p className="editor-hint">စာတန်းအချိန်သည် export video အတွက်ဖြစ်သည်။ Clip များဆက်ခြင်း၊ trim သို့မဟုတ် speed ပြောင်းခြင်းရှိပါက preview အချိန်နှင့် ကွာနိုင်ပါသည်။</p>
               <div className="editor-actions"><button type="button" className="editor-secondary" onClick={() => { setCaptions((items) => [...items, newCaption()]); setCaptionIndex(captions.length); }}>Add subtitle</button>
-              <button type="button" className="editor-primary" disabled={captionBusy || recording || recordingPending} onClick={() => void autoCaptions()}>{captionBusy ? "Transcribing…" : "✨ Auto-Captions from Audio (အသံမှ စာတန်းထိုးမည်)"}</button></div>
+              <button type="button" className="editor-primary" disabled={captionBusy || recording || recordingPending} onClick={() => void autoCaptions()}>{captionBusy ? "Transcribing…" : "✨ Auto-Captions from Audio (အသံမှ စာတန်းထိုးမည်)"}</button>
+              <button type="button" className="editor-secondary" onClick={() => void splitLongText()}>⚡ Split Long Text (စာပိုဒ်ရှည်ခွဲထုတ်မည်)</button></div>
+              <p className="editor-hint">Select a subtitle and paste text to split it across the full video (or voiceover if there is no video).</p>
               <p className="editor-hint">Auto-Captions သည် voiceover ကို Google သို့ ပို့ပါသည်။ ဖိုင် 14 MB ထက် မကျော်ရပါ။ စာသားနှင့် အချိန်များကို စစ်ဆေးပါ။</p>
-              {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <CaptionReviewCard key={item.id} caption={item} index={index} selected={captionIndex === index} active={timelineTime !== null && timelineTime >= item.start && timelineTime < item.end} onSelect={() => setCaptionIndex(index)} onSave={(text, start, end) => { setCaptions((items) => items.map((entry) => entry.id === item.id ? { ...entry, text, start, end } : entry)); setCaptionIndex(index); }} onJump={() => jumpToCaption(item.start)} onRemove={() => { setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }} />)}</ol>}
+              {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <CaptionReviewCard key={item.id} caption={item} initialText={captionDrafts[item.id] ?? item.text} index={index} selected={captionIndex === index} active={timelineTime !== null && timelineTime >= item.start && timelineTime < item.end} onSelect={() => setCaptionIndex(index)} onTextChange={(text) => setCaptionDrafts((drafts) => ({ ...drafts, [item.id]: text }))} onSave={(text, start, end) => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.map((entry) => entry.id === item.id ? { ...entry, text, start, end } : entry)); setCaptionIndex(index); }} onJump={() => jumpToCaption(item.start)} onRemove={() => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }} />)}</ol>}
               {caption && <>
               <label>Text style preset<select value={caption.preset} onChange={(event) => setCaptionPreset(event.target.value as Caption["preset"])}><option value="custom">Custom</option><option value="white-outline">White + black outline</option><option value="yellow-outline">Yellow + black outline</option><option value="black-box">Black box + white text</option><option value="shake-pop">Shake / Pop</option></select></label>
               <div className="editor-field-grid"><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="16" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>

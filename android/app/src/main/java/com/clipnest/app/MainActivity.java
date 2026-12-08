@@ -10,6 +10,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+        getBridge().getWebView().getSettings().setAllowFileAccess(true);
+        getBridge().getWebView().getSettings().setAllowContentAccess(true);
         nativeLLM = new NativeLLMInterface(this, getBridge().getWebView());
         getBridge().getWebView().addJavascriptInterface(nativeLLM, "NativeLLM");
         nativeExport = new NativeExportInterface(this, getBridge().getWebView());

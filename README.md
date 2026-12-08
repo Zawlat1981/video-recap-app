@@ -21,9 +21,9 @@ Selected photos are converted to JPEG data URLs for preview and export; transpar
 
 New photos default to Fit + Blur BG; Fill / Crop offers horizontal and vertical positioning, and Fit Original adds black bars. Existing drafts retain their centered crop. Preview and export share the framing renderer; Smooth Zoom can crop the composed frame.
 
-In **Text & Fonts**, Auto-Captions sends the selected voiceover to Google Gemini after confirmation, using the key in AI settings. It requires internet and an audio file of at most 14 MiB; existing subtitles are retained. Review the generated text and timestamps, edit each card and press Save, or Jump to its start on the preview timeline. Recognition and timing can be inaccurate.
+In **Text & Fonts**, Auto-Captions sends the selected voiceover to Google Gemini after confirmation, using the key in AI settings. It requires internet and an audio file of at most 14 MiB; existing subtitles are retained. To split a paragraph offline, select a subtitle and enter text, then choose Split Long Text. It replaces that subtitle with short captions spread evenly over the video, or the voiceover if there is no video; timing is not speech recognition. Review text and timestamps, edit each card and press Save, or Jump to its start on the preview timeline.
 
-In **Audio & Voice**, choose or record a voiceover and optionally add background music. Voice volume defaults to 100% (up to 150%); background music defaults to 12% and loops to the end of the video. Existing drafts with music retain their previous 100% music volume.
+In **Audio & Voice**, choose or record a voiceover and optionally add background music. Voice volume defaults to 100% (up to 150%); background music defaults to 17% and loops to the end of the video. Existing drafts retain their saved volumes. Preview reads audio into memory as data URLs, so large files may use substantial memory.
 
 Visit the deployed site online first and allow its offline assets to cache. Afterwards, the editor and FFmpeg engine can run without an internet connection in a compatible browser. The desktop sidebar and mobile bottom bar switch between the editing tools.
 
