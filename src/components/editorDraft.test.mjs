@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { createProjectClip, moveProjectClip, replaceProjectClip, validPhotoDuration } from "./editorDraft.ts";
+import { applyCaptionStyle } from "./captionStyle.ts";
 
 const clip = (id) => ({ id, sourceId: id, file: new File([id], `${id}.mp4`), start: 1, end: 2, rangeStart: 1, rangeEnd: 2 });
 const ids = (state) => state.clips.map((item) => item.id);
@@ -46,4 +47,20 @@ test("images are initialized as photo clips and replacement resets photo setting
 test("photo durations accept 1 through 120 seconds", () => {
   for (const value of [1, 1.5, 5, 15, 25, 30, 120]) assert.equal(validPhotoDuration(value), true);
   for (const value of [0, 121, NaN, "5"]) assert.equal(validPhotoDuration(value), false);
+});
+
+test("applying one subtitle's complete style preserves every subtitle's identity, text and timing", () => {
+  const first = {
+    id: "a", text: "First", start: 0, end: 2, size: 40, fontWeight: 600, preset: "custom",
+    color: "#123456", outline: true, outlineColor: "#abcdef", outlineWidth: 4, shadow: true,
+    background: true, backgroundColor: "#654321", backgroundOpacity: 70, width: 75, x: 30, y: 85,
+  };
+  const second = {
+    ...first, id: "b", text: "Second", start: 2, end: 5, size: 22, fontWeight: 400,
+    preset: "black-box", color: "#ffffff", outline: false, outlineColor: "#000000", outlineWidth: 1,
+    shadow: false, background: false, backgroundColor: "#000000", backgroundOpacity: 20, width: 90, x: 50, y: 60,
+  };
+  const result = applyCaptionStyle([first, second], first);
+  assert.deepEqual(result, [first, { ...first, id: "b", text: "Second", start: 2, end: 5 }]);
+  assert.equal(second.fontWeight, 400);
 });

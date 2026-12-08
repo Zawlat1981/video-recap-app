@@ -4,7 +4,7 @@
   font-display: swap;
   font-family: "Noto Sans Myanmar";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 100 900;
   src: url("/fonts/NotoSansMyanmar.ttf") format("truetype");
   unicode-range: U+1000-109F, U+AA60-AA7F, U+A9E0-A9FF, U+200C-200D;
 }

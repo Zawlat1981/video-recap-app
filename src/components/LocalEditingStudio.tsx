@@ -20,6 +20,7 @@ import { previewTimelineTime } from "./previewTimeline";
 import { usePreviewAudio } from "./usePreviewAudio";
 import { CaptionReviewCard } from "./CaptionReviewCard";
 import { activeCaptionIndex, captionVisibility } from "./captionTiming";
+import { applyCaptionStyle } from "./captionStyle";
 import { WatermarkControls } from "./WatermarkControls";
 import { parseWatermark, WATERMARK_DEFAULTS, WATERMARK_KEY, watermarkCanvas, watermarkPosition } from "./watermark";
 import type { Watermark } from "./watermark";
@@ -33,7 +34,7 @@ type Probe = { format?: { duration?: string }; streams?: { codec_type?: string }
 
 function newCaption(): Caption {
   return {
-    id: crypto.randomUUID(), text: "", start: 0, end: 3, size: 48, color: "#ffffff", x: 50, y: 80,
+    id: crypto.randomUUID(), text: "", start: 0, end: 3, size: 48, fontWeight: 400, color: "#ffffff", x: 50, y: 80,
     width: 90, outline: true, outlineColor: "#000000", outlineWidth: 2, shadow: true,
     background: false, backgroundColor: "#000000", backgroundOpacity: 70, preset: "white-outline",
   };
@@ -619,7 +620,7 @@ export function LocalEditingStudio() {
     setCaptionBusy(true);
     try {
       const generated = await transcribeAudio(key, voice);
-      setCaptions((existing) => [...existing, ...generated.map((item) => ({ ...newCaption(), ...item, y: 85, width: 85, size: 22 }))]);
+      setCaptions((existing) => [...existing, ...generated.map<Caption>((item) => ({ ...newCaption(), ...item, y: 85, width: 85, size: 22, fontWeight: 700 }))]);
       const first = generated.reduce((earliest, item) => item.start < earliest.start ? item : earliest);
       const target = first.start <= 0.5 && 0.5 < first.end ? 0.5 : first.start;
       const overlap = activeCaptionIndex(captions, target) >= 0 ? " Existing overlapping subtitles take priority." : "";
@@ -1001,18 +1002,19 @@ export function LocalEditingStudio() {
           if (item.end <= item.start) throw new Error("စာတန်း အဆုံးချိန်ကို စတင်ချိန်ထက် ပိုထားပါ။");
           if (!visibility[index].length) continue;
           const fontSize = Math.max(12, Math.round(item.size * height / 720));
-          await document.fonts.load(`${fontSize}px "${fontFamily}"`, item.text);
+          const captionFont = `${item.fontWeight} ${fontSize}px "${fontFamily}"`;
+          await document.fonts.load(captionFont, item.text);
           checkCancelled();
           const canvas = document.createElement("canvas");
           canvas.width = Math.max(1, Math.round(width * item.width / 100));
           const ctx = canvas.getContext("2d");
           if (!ctx) throw new Error("Text rendering မရပါ။");
-          ctx.font = `${fontSize}px "${fontFamily}"`;
+          ctx.font = captionFont;
           const lines = wrapCaptionText(ctx, item.text, canvas.width - 12);
           const lineHeight = fontSize * 1.35;
           const padding = item.background ? Math.max(8, fontSize * 0.28) : 0;
           canvas.height = Math.ceil(lines.length * lineHeight + padding * 2);
-          ctx.font = `${fontSize}px "${fontFamily}"`;
+          ctx.font = captionFont;
           ctx.textAlign = "center"; ctx.textBaseline = "middle";
           const textX = canvas.width / 2;
           const textTop = padding + (canvas.height - padding * 2 - lines.length * lineHeight) / 2 + lineHeight / 2;
@@ -1271,7 +1273,7 @@ export function LocalEditingStudio() {
                     const fontSize = item.size * previewHeight / 720;
                     return <span key={item.id} className="editor-overlay" style={{
                       left: `${(100 - item.width) * item.x / 100}%`, top: `${item.y}%`, width: `${item.width}%`, transform: `translateY(-${item.y}%)`,
-                      color: item.color, fontFamily, fontSize: `${fontSize}px`,
+                      color: item.color, fontFamily, fontWeight: item.fontWeight, fontSize: `${fontSize}px`,
                       WebkitTextStroke: item.outline ? `${outlineWidthForFont(item.size, item.outlineWidth, fontSize)}px ${item.outlineColor}` : "0 transparent",
                       textShadow: item.shadow ? "0 2px 4px rgba(0,0,0,.8)" : "none",
                       backgroundColor: item.background ? `${item.backgroundColor}${Math.round(item.backgroundOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent",
@@ -1360,10 +1362,18 @@ export function LocalEditingStudio() {
               {captions.length > 0 && <ol className="editor-clip-list">{captions.map((item, index) => <CaptionReviewCard key={item.id} caption={item} initialText={captionDrafts[item.id] ?? item.text} index={index} selected={captionIndex === index} active={activeCaption === index} onSelect={() => setCaptionIndex(index)} onTextChange={(text) => setCaptionDrafts((drafts) => ({ ...drafts, [item.id]: text }))} onSave={(text, start, end) => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.map((entry) => entry.id === item.id ? { ...entry, text, start, end } : entry)); setCaptionIndex(index); }} onJump={() => jumpToCaption(item.start)} onRemove={() => { setCaptionDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; }); setCaptions((items) => items.filter((_, i) => i !== index)); setCaptionIndex((current) => Math.max(0, current > index ? current - 1 : current === index ? 0 : current)); }} />)}</ol>}
               {caption && <>
               <label>Text style preset<select value={caption.preset} onChange={(event) => setCaptionPreset(event.target.value as Caption["preset"])}><option value="custom">Custom</option><option value="white-outline">White + black outline</option><option value="yellow-outline">Yellow + black outline</option><option value="black-box">Black box + white text</option><option value="shake-pop">Shake / Pop</option></select></label>
+              <label>Font Weight (စာလုံးအထူ/အပါး)<select value={caption.fontWeight} onChange={(event) => {
+                const weight = Number(event.target.value);
+                if (weight === 400 || weight === 600 || weight === 700) updateCaption({ fontWeight: weight, preset: "custom" });
+              }}><option value={400}>Regular (အပါး)</option><option value={600}>Semi-Bold (အလယ်အလတ်)</option><option value={700}>Bold (အထူ - ထင်ရှားစေရန်)</option></select></label>
               <div className="editor-field-grid"><label>Text color<input type="color" value={caption.color} onChange={(event) => updateCaption({ color: event.target.value, preset: "custom" })} /></label><label>Size <strong>{caption.size}</strong><input type="range" min="16" max="120" value={caption.size} onChange={(event) => updateCaption({ size: Number(event.target.value), preset: "custom" })} /></label><label>Text width <strong>{caption.width}%</strong><input type="range" min="30" max="98" value={caption.width} onChange={(event) => updateCaption({ width: Number(event.target.value), preset: "custom" })} /></label><label>Horizontal <strong>{caption.x}%</strong><input type="range" min="0" max="100" value={caption.x} onChange={(event) => updateCaption({ x: Number(event.target.value), preset: "custom" })} /></label><label>Vertical <strong>{caption.y}%</strong><input type="range" min="0" max="100" value={caption.y} onChange={(event) => updateCaption({ y: Number(event.target.value), preset: "custom" })} /></label></div>
               <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.outline} onChange={(event) => updateCaption({ outline: event.target.checked, preset: "custom" })} /> Outline / stroke</label>{caption.outline && <><label>Outline color<input type="color" value={caption.outlineColor} onChange={(event) => updateCaption({ outlineColor: event.target.value, preset: "custom" })} /></label><label>Outline width <strong>{caption.outlineWidth}px</strong><input type="range" min="1" max="10" value={caption.outlineWidth} onChange={(event) => updateCaption({ outlineWidth: Number(event.target.value), preset: "custom" })} /></label></>}</div>
               {caption.outline && <p className="editor-hint">စာလုံးအတွင်းအရောင် ထင်ရှားစေရန် outline ကို စာလုံးအရွယ်နှင့်အညီ အလိုအလျောက် လျှော့ပေးပါမည်။</p>}
               <div className="editor-style-options"><label className="editor-checkbox"><input type="checkbox" checked={caption.shadow} onChange={(event) => updateCaption({ shadow: event.target.checked, preset: "custom" })} /> Drop shadow</label><label className="editor-checkbox"><input type="checkbox" checked={caption.background} onChange={(event) => updateCaption({ background: event.target.checked, preset: "custom" })} /> Text background box</label>{caption.background && <><label>Box color<input type="color" value={caption.backgroundColor} onChange={(event) => updateCaption({ backgroundColor: event.target.value, preset: "custom" })} /></label><label>Box opacity <strong>{caption.backgroundOpacity}%</strong><input type="range" min="10" max="100" value={caption.backgroundOpacity} onChange={(event) => updateCaption({ backgroundOpacity: Number(event.target.value), preset: "custom" })} /></label></>}</div></>}
+              {caption && captions.length >= 2 && <button className="editor-primary" type="button" onClick={() => {
+                setCaptions((items) => applyCaptionStyle(items, caption));
+                setMessage("✅ စာတန်းအားလုံးသို့ ပုံစံတူ တစ်ခါတည်း အသုံးချပြီးပါပြီ!");
+              }}>✨ Apply Style to All Subtitles (စာတန်းအားလုံးသို့ တစ်ခါတည်း အသုံးချမည်)</button>}
               <label className="editor-upload"><Upload size={15} /> Import font (.ttf / .otf)<input type="file" accept=".ttf,.otf" onChange={(event) => void importFont(event.target.files?.[0])} /></label>{font && <small>{font.name}</small>}
             </div>}
             {tool === "audio" && <div className="editor-fields">

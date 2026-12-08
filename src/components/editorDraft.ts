@@ -32,8 +32,10 @@ export function moveProjectClip(state: ClipState, from: number, to: number): Cli
 }
 
 export type CaptionPreset = "custom" | "white-outline" | "yellow-outline" | "black-box" | "shake-pop";
+export type CaptionWeight = 400 | 600 | 700;
 export type Caption = {
   id: string; text: string; start: number; end: number; size: number; color: string; x: number; y: number;
+  fontWeight: CaptionWeight;
   width: number; outline: boolean; outlineColor: string; outlineWidth: number; shadow: boolean;
   background: boolean; backgroundColor: string; backgroundOpacity: number; preset: CaptionPreset;
 };
@@ -62,9 +64,10 @@ export type EditorProject = {
 };
 
 type FileInfo = { name: string; type: string; lastModified: number };
-type StoredProject = Omit<EditorProject, "clips" | "font" | "music" | "voice"> & {
+type StoredProject = Omit<EditorProject, "clips" | "captions" | "font" | "music" | "voice"> & {
   version: 1;
   clips: (Omit<Clip, "file"> & { file: FileInfo })[];
+  captions: (Omit<Caption, "fontWeight"> & { fontWeight?: CaptionWeight })[];
   font: FileInfo | null;
   music: FileInfo | null;
   voice: boolean;
@@ -107,6 +110,7 @@ function validStoredProject(value: unknown): value is StoredProject {
     const preset = caption.preset;
     return typeof caption.id === "string" && typeof caption.text === "string" && typeof caption.color === "string" &&
       [caption.start, caption.end, caption.size, caption.x, caption.y].every(number) &&
+      (caption.fontWeight === undefined || caption.fontWeight === 400 || caption.fontWeight === 600 || caption.fontWeight === 700) &&
       (caption.width === undefined || number(caption.width)) &&
       (caption.outline === undefined || typeof caption.outline === "boolean") &&
       (caption.outlineColor === undefined || typeof caption.outlineColor === "string") &&
@@ -208,7 +212,7 @@ export async function loadDraft(): Promise<EditorProject | File | null> {
         photo: clip.photo ? { ...clip.photo, framing: clip.photo.framing ?? "fill", positionX: clip.photo.positionX ?? 50, positionY: clip.photo.positionY ?? 50 } : undefined,
       })),
       captions: stored.captions.map((item) => ({
-        id: item.id, text: item.text, start: item.start, end: item.end, size: item.size, color: item.color, x: item.x, y: item.y,
+        id: item.id, text: item.text, start: item.start, end: item.end, size: item.size, fontWeight: item.fontWeight ?? 400, color: item.color, x: item.x, y: item.y,
         width: item.width ?? 90, outline: item.outline ?? true, outlineColor: item.outlineColor ?? "#000000",
         outlineWidth: item.outlineWidth ?? 3, shadow: item.shadow ?? true, background: item.background ?? false,
         backgroundColor: item.backgroundColor ?? "#000000", backgroundOpacity: item.backgroundOpacity ?? 70,
