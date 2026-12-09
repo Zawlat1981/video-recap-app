@@ -623,7 +623,7 @@ export function LocalEditingStudio() {
       setCaptions((existing) => [...existing, ...generated.map<Caption>((item) => ({ ...newCaption(), ...item, y: 85, width: 85, size: 22, fontWeight: 700 }))]);
       const first = generated.reduce((earliest, item) => item.start < earliest.start ? item : earliest);
       const target = first.start <= 0.5 && 0.5 < first.end ? 0.5 : first.start;
-      const overlap = activeCaptionIndex(captions, target) >= 0 ? " Existing overlapping subtitles take priority." : "";
+      const overlap = activeCaptionIndex(captions, target) >= 0 ? " Overlapping subtitles show the one with the latest start time." : "";
       jumpToCaption(target, `${generated.length} subtitles added. Review timestamps and text before export.${overlap}`);
     } catch (error) { setMessage(`Auto-captions မရပါ။ ${error instanceof Error ? error.message : String(error)}`); }
     finally { setCaptionBusy(false); }

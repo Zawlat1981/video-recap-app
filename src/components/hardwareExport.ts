@@ -1,6 +1,7 @@
 import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from "mediabunny";
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import type { Caption, Clip } from "./editorDraft";
+import { activeCaptionIndex } from "./captionTiming";
 
 type Overlay = { caption: Caption; canvas: HTMLCanvasElement };
 type HardwareOptions = {
@@ -23,6 +24,7 @@ function throwIfCancelled(signal: AbortSignal) {
 
 export async function renderHardwareVideo(options: HardwareOptions): Promise<Uint8Array> {
   const { clips, durations, width, height, fps, speed, overlays, watermark, colorFilter, signal, onProgress } = options;
+  const overlayCaptions = overlays.map(({ caption }) => caption);
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("WebCodecs is unavailable.");
   const config: VideoEncoderConfig = {
     codec: "avc1.420033",
@@ -93,7 +95,7 @@ export async function renderHardwareVideo(options: HardwareOptions): Promise<Uin
             if (colorFilter) ctx.filter = "none";
           } finally { sample.close(); }
           const time = frame / fps;
-          const currentOverlay = overlays.find(({ caption }) => caption.start <= time && time < caption.end);
+          const currentOverlay = overlays[activeCaptionIndex(overlayCaptions, time)];
           if (currentOverlay) {
             const { caption, canvas: overlay } = currentOverlay;
             const pop = caption.preset === "shake-pop" ? 1 + 0.12 * Math.exp(-8 * Math.max(0, time - caption.start)) : 1;
