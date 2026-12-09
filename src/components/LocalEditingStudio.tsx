@@ -1097,12 +1097,14 @@ export function LocalEditingStudio() {
             console.warn("Stream copy failed; switching to re-encoding:", error);
           }
         }
-        if (!exportComplete && !hasPhotos) {
+        if (!exportComplete && (!hasPhotos || unadjusted)) {
           try {
             setExportMode("WebCodecs Hardware Preferred Mode");
             setMessage("WebCodecs ဖြင့် video render လုပ်နေပါတယ်…");
             const video = await renderHardwareVideo({
-              clips: selectedClips, durations: infos.map((info) => info.duration), width, height, fps, speed, overlays, watermark,
+              clips: selectedClips, durations: infos.map((info) => info.duration),
+              photoInputs: selectedClips.map((clip, i) => clip.photo ? inputs[i].data : null),
+              width, height, fps, speed, overlays, watermark,
               colorFilter: unadjusted ? null : colorPreview,
               signal: controller.signal,
               onProgress: (progress) => setExportProgress(Math.min(79, Math.floor(progress * 80))),
@@ -1110,7 +1112,7 @@ export function LocalEditingStudio() {
             checkCancelled();
             await ffmpeg.writeFile("hardware-video.mp4", video);
             const audioArgs: string[] = [];
-            selectedClips.forEach((_, i) => audioArgs.push("-i", `/inputs/clip${i}`));
+            selectedClips.forEach((clip, i) => audioArgs.push("-i", `/inputs/clip${i}${clip.photo ? ".png" : ""}`));
             if (music) audioArgs.push("-stream_loop", "-1", "-i", "/inputs/music");
             if (voice) audioArgs.push("-i", "/inputs/voice");
             audioArgs.push("-filter_complex", audioFilters.join(";"), "-map", audioOutput, "-vn", "-c:a", "aac", "-b:a", "128k", "hardware-audio.m4a");

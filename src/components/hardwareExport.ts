@@ -7,6 +7,7 @@ type Overlay = { caption: Caption; canvas: HTMLCanvasElement };
 type HardwareOptions = {
   clips: Clip[];
   durations: number[];
+  photoInputs: (Blob | null)[];
   width: number;
   height: number;
   fps: number;
@@ -23,7 +24,7 @@ function throwIfCancelled(signal: AbortSignal) {
 }
 
 export async function renderHardwareVideo(options: HardwareOptions): Promise<Uint8Array> {
-  const { clips, durations, width, height, fps, speed, overlays, watermark, colorFilter, signal, onProgress } = options;
+  const { clips, durations, photoInputs, width, height, fps, speed, overlays, watermark, colorFilter, signal, onProgress } = options;
   const overlayCaptions = overlays.map(({ caption }) => caption);
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("WebCodecs is unavailable.");
   const config: VideoEncoderConfig = {
@@ -45,6 +46,7 @@ export async function renderHardwareVideo(options: HardwareOptions): Promise<Uin
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas rendering is unavailable.");
+  const context = ctx;
   if (colorFilter) {
     if (!("filter" in ctx)) throw new Error("Canvas color filters are unavailable.");
     ctx.filter = colorFilter;
@@ -65,6 +67,26 @@ export async function renderHardwareVideo(options: HardwareOptions): Promise<Uin
   const frameCount = Math.ceil(totalSource / speed * fps);
   let frame = 0;
   let offset = 0;
+  async function encodeFrame() {
+    const time = frame / fps;
+    const currentOverlay = overlays[activeCaptionIndex(overlayCaptions, time)];
+    if (currentOverlay) {
+      const { caption, canvas: overlay } = currentOverlay;
+      const pop = caption.preset === "shake-pop" ? 1 + 0.12 * Math.exp(-8 * Math.max(0, time - caption.start)) : 1;
+      const w = overlay.width * pop;
+      const h = overlay.height * pop;
+      const x = (width - w) * caption.x / 100 + (caption.preset === "shake-pop" ? Math.sin(time * 60) * 8 : 0);
+      context.drawImage(overlay, x, (height - h) * caption.y / 100, w, h);
+    }
+    if (watermark) context.drawImage(watermark.canvas, watermark.x, watermark.y);
+    const videoFrame = new VideoFrame(canvas, { timestamp: Math.round(frame * 1_000_000 / fps), duration: Math.round(1_000_000 / fps) });
+    try { encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 }); }
+    finally { videoFrame.close(); }
+    frame++;
+    if (encoderError) throw encoderError;
+    if (encoder.encodeQueueSize > 8) await encoder.flush();
+    onProgress(frame / frameCount);
+  }
   try {
     encoder.configure(config);
     for (let i = 0; i < clips.length; i++) {
@@ -72,6 +94,22 @@ export async function renderHardwareVideo(options: HardwareOptions): Promise<Uin
       const clip = clips[i];
       const length = Math.min(clip.end ?? durations[i], durations[i]) - clip.start;
       const endFrame = Math.min(frameCount, Math.ceil((offset + length) / speed * fps));
+      if (clip.photo) {
+        const photo = photoInputs[i];
+        if (!photo) throw new Error(`Photo ${i + 1} is unavailable for hardware export.`);
+        const bitmap = await createImageBitmap(photo);
+        try {
+          while (frame < endFrame) {
+            throwIfCancelled(signal);
+            const sourceTime = clip.start + (frame / fps * speed - offset);
+            const zoom = clip.photo.zoom ? 1 + 0.1 * Math.min(sourceTime / clip.photo.duration, 1) : 1;
+            ctx.drawImage(bitmap, (width - width * zoom) / 2, (height - height * zoom) / 2, width * zoom, height * zoom);
+            await encodeFrame();
+          }
+        } finally { bitmap.close(); }
+        offset += length;
+        continue;
+      }
       const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(clip.file) });
       try {
         const track = await input.getPrimaryVideoTrack();
@@ -94,24 +132,7 @@ export async function renderHardwareVideo(options: HardwareOptions): Promise<Uin
             sample.draw(ctx, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
             if (colorFilter) ctx.filter = "none";
           } finally { sample.close(); }
-          const time = frame / fps;
-          const currentOverlay = overlays[activeCaptionIndex(overlayCaptions, time)];
-          if (currentOverlay) {
-            const { caption, canvas: overlay } = currentOverlay;
-            const pop = caption.preset === "shake-pop" ? 1 + 0.12 * Math.exp(-8 * Math.max(0, time - caption.start)) : 1;
-            const w = overlay.width * pop;
-            const h = overlay.height * pop;
-            const x = (width - w) * caption.x / 100 + (caption.preset === "shake-pop" ? Math.sin(time * 60) * 8 : 0);
-            ctx.drawImage(overlay, x, (height - h) * caption.y / 100, w, h);
-          }
-          if (watermark) ctx.drawImage(watermark.canvas, watermark.x, watermark.y);
-          const videoFrame = new VideoFrame(canvas, { timestamp: Math.round(frame * 1_000_000 / fps), duration: Math.round(1_000_000 / fps) });
-          try { encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 }); }
-          finally { videoFrame.close(); }
-          frame++;
-          if (encoderError) throw encoderError;
-          if (encoder.encodeQueueSize > 8) await encoder.flush();
-          onProgress(frame / frameCount);
+          await encodeFrame();
         }
         if (frame !== endFrame) throw new Error(`Clip ${i + 1} ended before the selected range.`);
       } finally { input.dispose(); }
